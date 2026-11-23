@@ -13,6 +13,15 @@
  */
 export type Jwk = Record<string, unknown>;
 
+/**
+ * Fetches and parses JSON. Injected so callers can cache and tests can mock.
+ *
+ * `refresh` asks for a cached answer to be set aside and the source read again. Only a
+ * caller that can tell a stale answer from a current one should pass it, and the fetcher
+ * is free to decline — see `cachedJsonFetcher`.
+ */
+export type JsonFetcher = (url: string, options?: { refresh?: boolean }) => Promise<unknown>;
+
 /** Signature algorithms the worker verifies. */
 export type Alg = "ES256" | "ES384" | "ES512" | "PS256" | "PS384" | "PS512" | "RS256" | "RS384" | "RS512";
 
