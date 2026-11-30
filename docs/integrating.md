@@ -24,8 +24,14 @@ together. The worker is [`index.ts`](../cloudflare/src/index.ts), about 190 line
 the only file that assumes it is the whole request handler. Everything it calls takes a
 `Request` or a `URL` and returns a `Response`, so it drops into middleware you already have.
 
-Copy `src/` into your worker (it depends on one package, `web-bot-auth`) and call the parts
+Copy `src/` into your project (it depends on one package, `web-bot-auth`) and call the parts
 you want.
+
+The modules need `fetch` and Web Crypto and nothing else, so they are not tied to one
+runtime. Two things are Cloudflare's, and neither is load-bearing: the key cache in
+[`keyCache.ts`](../cloudflare/src/keyCache.ts), which is injected rather than imported and is
+replaced below, and the verified-bot signal, which reads `request.cf` defensively and is
+simply absent where there is nothing to read.
 
 ### Configuration
 
@@ -76,7 +82,7 @@ if (request.method === "GET" || request.method === "HEAD") {
 
 `protectedResourceMetadata` returns `null` for any resource this configuration does not speak
 for, rather than answering as something it is not. Fall through to your origin when it does —
-a site that publishes its own agent API publishes that API's metadata too, and the worker
+a site that publishes its own agent API publishes that API's metadata too, and the edge
 must get out of the way for it.
 
 `poppyCanonicalRedirect` sends a request that arrived on a subdomain to the domain the
@@ -99,10 +105,9 @@ sent it. `unverified` means an agent-like signal that proves nothing — a user 
 or Cloudflare's own verified-bot category. Treat the two differently; a user agent is a claim
 anyone can make.
 
-The third argument fetches and caches agent key directories. `cachedJsonFetcher` is the only
-Cloudflare-specific file in the set — it uses `caches.default` and `ctx.waitUntil`. It is
-injected rather than imported so you can substitute your own cache, or pass a bare
-`fetch`-based one:
+The third argument fetches and caches agent key directories. `cachedJsonFetcher` uses `caches.default` and
+`ctx.waitUntil`, so it is the one file that needs Cloudflare. It is injected rather than
+imported so you can substitute your own cache, or pass a bare `fetch`-based one:
 
 ```ts
 const agent = await detectAgent(request, config, async (url) =>
