@@ -324,6 +324,25 @@ request before anything else and can tell an agent from a person, with a Web Bot
 signature as proof of which agent platform sent it. Pass that forward as a header your
 gateway trusts, and strip any inbound copy of it first.
 
+### Sender-constrained tokens
+
+An agent's token may be DPoP-bound: the token response says `token_type: DPoP` and the token
+carries `cnf.jkt`, the thumbprint of the key it belongs to. When one arrives, your gateway is
+the resource server for it, and reading the JWT is not enough —
+[RFC 9449](https://www.rfc-editor.org/rfc/rfc9449) §7.2 is explicit that a protected resource
+MUST reject a DPoP-bound access token received as a bearer token. A gateway that validates
+the signature and waves the request through is not merely lenient; it has thrown away the
+binding that makes the token worth more than a password.
+
+Verify the proof on the request against the `cnf.jkt` of the **verified** token, never a
+value read from the token before checking it. Along with the key, check `htm` and `htu`
+against the request, `iat` against a short window, and `ath` against the access token.
+
+`htu` is the one that bites at a gateway. The agent signs the URL it actually called, so
+verify against the public origin and path — not an internal hostname, and not a path your
+gateway has already rewritten. Verify before you rewrite, or keep the original around to
+verify against.
+
 ### Exchanging for a token your services already accept
 
 Downstream services usually predate any of this. They accept your ordinary OIDC tokens and
