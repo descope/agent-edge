@@ -9,7 +9,11 @@ Agent support has three integration points, and they sit in different places in 
 | --- | --- | --- |
 | **Edge** | your middleware | Serves the discovery files, recognizes agents, adds the challenge to your API's 401s |
 | **Redirect** | your middleware → a front door | Sends an agent that can't open a browser somewhere the customer can approve it |
-| **Backend** | your origin | Validates the token, enforces what the customer approved |
+| **Backend** | your origin, or an API gateway | Validates the token, enforces what the customer approved |
+
+If your APIs sit behind a gateway, the third point is the gateway rather than each service,
+and it can trade the agent's token for one your existing services already accept — see
+[API gateways](#api-gateways).
 
 The edge is the smallest piece and the one this repository packages. The backend is where
 the authorization actually happens, and it is yours — an agent's token has to mean something
@@ -308,11 +312,76 @@ returns with a token that allows it. See
 
 ---
 
+## API gateways
+
+If your APIs already sit behind a gateway that validates JWTs, that is where the backend work
+above belongs. Do it once there rather than in every service, and do not also do it at the
+edge — two places that decide the same thing drift, and the gateway is the one that knows
+which service a request is routed to.
+
+The edge still has a job the gateway cannot do: it is the only component that sees the
+request before anything else and can tell an agent from a person, with a Web Bot Auth
+signature as proof of which agent platform sent it. Pass that forward as a header your
+gateway trusts, and strip any inbound copy of it first.
+
+### Exchanging for a token your services already accept
+
+Downstream services usually predate any of this. They accept your ordinary OIDC tokens and
+know nothing about `act` claims or agent scopes. You do not have to teach them: the gateway
+can trade the agent's token for one they already understand, using
+[token exchange](https://docs.descope.com/identity-federation/inbound-apps/token-exchange)
+(RFC 8693).
+
+```
+POST <token endpoint>
+grant_type=urn:ietf:params:oauth:grant-type:token-exchange
+subject_token=<the agent's token>
+subject_token_type=urn:ietf:params:oauth:token-type:access_token
+resource=<the downstream service>
+```
+
+The gateway authenticates as its own confidential client and gets back a token whose audience
+is that service. The agent never holds it, and the service behind the gateway carries on
+unchanged.
+
+Three things decide whether this fits:
+
+- **It has to run somewhere that can hold a credential.** Token exchange always requires
+  client authentication — client secret, private key JWT, or workload identity federation —
+  so only a confidential client can do it. That rules out doing it in a browser or a CLI, and
+  it is the main argument against doing it at the edge: a worker running in every point of
+  presence holding a credential that can mint tokens for any resource is a much wider surface
+  than one gateway. The exchange is also a round trip to the authorization server, so it
+  wants a cache next to it rather than one per edge location.
+- **The exchanged token's actor is the gateway, not the agent.** An exchange sets `act.sub` to
+  the client that performed it. If a downstream service needs to know which agent is behind a
+  request — for audit, for rate limits, for a support question later — the exchanged token
+  will not tell it. Keep that attribution at the gateway, in its logs, or carry the agent
+  forward in a header you trust. This is usually the point of the pattern rather than a
+  problem with it: downstream stops caring, and one place keeps the record.
+- **Scopes come from policy, not from the subject token.** The exchanged token carries what
+  the policy for the exchanging client allows, so the mapping from what the customer approved
+  to what downstream sees is a decision you make explicitly.
+
+A credential for a third-party service the customer has connected is a sibling case with a
+different endpoint — see
+[fetching a connection credential](https://docs.descope.com/identity-federation/inbound-apps/token-exchange#fetching-a-connection-credential).
+
+### Keeping the gateway's refusals useful
+
+Whatever the gateway exchanges into, its refusals still go back to the agent, so the rules in
+[Backend](#backend) apply there: `403 insufficient_scope` naming the scope, a header-safe
+`error_description`, and `resource_metadata` on a `401` so a client that has never seen your
+site can find the authorization server.
+
+---
+
 ## Where to start
 
 1. **Serve the discovery files.** Nothing else changes, and agents can find you.
 2. **Detect, and log.** Run detection without acting on it, and read what arrives.
-3. **Validate tokens at your origin** and enforce one scope on one route.
+3. **Validate tokens** at your origin, or at your gateway if you have one, and enforce one
+   scope on one route.
 4. **Then redirect**, once there is a front door to redirect to.
 
 Steps 1 and 2 are additive and reversible: every request still reaches your site unchanged.
