@@ -357,6 +357,19 @@ test("the preferred document links the older versions it also serves", async () 
   const body = await docFor(withVersions("0.3"));
   assert.equal(body.protocol_version, "1.0");
   assert.deepEqual(body.supported_versions, {
+    "0.4": "https://example.com/poppy/0.4.json",
+    "0.3": "https://example.com/poppy/0.3.json",
+  });
+});
+
+// The cut-off arriving through the setting meant to prevent it. The 0.4 default used to
+// apply only when SUPPORTED_VERSIONS was unset, so a site that had already set it — and
+// this worker's own wrangler.toml used to suggest `SUPPORTED_VERSIONS = "0.3"` — would
+// serve 0.3 and silently stop serving 0.4 the moment it upgraded.
+test("0.4 survives a SUPPORTED_VERSIONS that doesn't name it", async () => {
+  assert.deepEqual(withVersions("0.3").supportedVersions, ["0.4", "0.3"]);
+  assert.deepEqual(await docFor(withVersions("0.3")).then((b) => b.supported_versions), {
+    "0.4": "https://example.com/poppy/0.4.json",
     "0.3": "https://example.com/poppy/0.3.json",
   });
 });
@@ -419,13 +432,15 @@ test("the linked URL sits on the host that served the document", async () => {
 });
 
 test("unusable version entries are dropped", async () => {
-  assert.deepEqual(withVersions("0.3, 0.2").supportedVersions, ["0.3", "0.2"]);
-  // Not major.minor.
-  assert.deepEqual(withVersions("nonsense,0.3.1,v0.3").supportedVersions, []);
+  assert.deepEqual(withVersions("0.3, 0.2").supportedVersions, ["0.4", "0.3", "0.2"]);
+  // Not major.minor. The kept default survives a value that is entirely junk — losing it
+  // because of a typo elsewhere is the cut-off again, by another route.
+  assert.deepEqual(withVersions("nonsense,0.3.1,v0.3").supportedVersions, ["0.4"]);
   // A document cannot be an alternative to itself.
-  assert.deepEqual(withVersions("1.0").supportedVersions, []);
-  // Repeats collapse.
-  assert.deepEqual(withVersions("0.3,0.3").supportedVersions, ["0.3"]);
+  assert.deepEqual(withVersions("1.0").supportedVersions, ["0.4"]);
+  // Repeats collapse, including a value that names what is kept anyway.
+  assert.deepEqual(withVersions("0.3,0.3").supportedVersions, ["0.4", "0.3"]);
+  assert.deepEqual(withVersions("0.4,0.3").supportedVersions, ["0.4", "0.3"]);
 });
 
 test("the versioned path is derived from the version", () => {

@@ -200,20 +200,29 @@ function poppyScopeHints(value: string | undefined): Record<string, ScopeHint> |
  * supported_versions, which is how the protocol lets agents move at their own pace instead
  * of being cut off by a version bump.
  *
- * UNSET IS NOT EMPTY. Unset keeps PREVIOUS_POPPY_VERSIONS, so upgrading this worker doesn't
- * drop the agents that were working a moment ago. An empty string is a deliberate "the
- * preferred version only", and is honoured as one.
+ * SUPPORTED_VERSIONS ADDS, IT DOES NOT REPLACE. PREVIOUS_POPPY_VERSIONS is kept whatever
+ * this names, so upgrading this worker doesn't drop the agents that were working a moment
+ * ago — including on a site that had already listed a version of its own. Only an empty
+ * string says "the preferred version only", and it is honoured as one.
  *
  * Entries must be major.minor, and must not repeat the version this worker publishes: a
  * document cannot be an alternative to itself.
  */
 function supportedVersions(value: string | undefined, current: string): string[] {
   const out: string[] = [];
-  for (const entry of list(value ?? PREVIOUS_POPPY_VERSIONS.join(","))) {
+  // Added to, not replaced by, SUPPORTED_VERSIONS. Replacing them would put the cut-off
+  // back behind the setting meant to prevent it: a site that already listed 0.3 would
+  // upgrade and stop serving 0.4 without anyone changing a version anywhere.
+  if (value?.trim() !== "") {
+    for (const entry of PREVIOUS_POPPY_VERSIONS) {
+      if (entry !== current) out.push(entry);
+    }
+  }
+  for (const entry of list(value)) {
     if (!/^\d+\.\d+$/.test(entry) || entry === current) {
       console.error(JSON.stringify({
         event: "config_error",
-        error: `SUPPORTED_VERSIONS entry ${JSON.stringify(entry)} is not an older major.minor version`,
+        error: `SUPPORTED_VERSIONS entry ${JSON.stringify(entry)} is not another major.minor version`,
       }));
       continue;
     }

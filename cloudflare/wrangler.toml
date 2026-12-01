@@ -69,11 +69,11 @@ RESOURCE_URL = "https://example.com/api"
 # Other protocol versions to serve beside the preferred one, which is 1.0. Each gets its own
 # document at /poppy/<version>.json and is named in supported_versions.
 #
-# LEAVE THIS UNSET unless you know you want something else. Unset serves 0.4 as well, which
-# is what keeps agents built against the 0.4 draft working: before 1.0 an agent refuses a
-# document whose major.minor it does not implement, so it cannot read the 1.0 one. Setting
-# this to "" serves 1.0 alone and cuts those agents off.
-# SUPPORTED_VERSIONS = "0.4,0.3"
+# THIS ADDS TO 0.4, it does not replace it. 0.4 is served whatever you put here, which is
+# what keeps agents built against that draft working: before 1.0 an agent refuses a document
+# whose major.minor it does not implement, so it cannot read the 1.0 one. Setting this to ""
+# serves 1.0 alone and cuts those agents off.
+# SUPPORTED_VERSIONS = "0.3"
 
 # APIs to advertise to agents, as JSON. A url may be a path on your own site, and is resolved
 # against the host the document was asked for, so a site reachable on two hosts advertises
