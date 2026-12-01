@@ -31,11 +31,18 @@ the only file that assumes it is the whole request handler. Everything it calls 
 Copy `src/` into your project (it depends on one package, `web-bot-auth`) and call the parts
 you want.
 
-The modules need `fetch` and Web Crypto and nothing else, so they are not tied to one
-runtime. Two things are Cloudflare's, and neither is load-bearing: the key cache in
-[`keyCache.ts`](../cloudflare/src/keyCache.ts), which is injected rather than imported and is
-replaced below, and the verified-bot signal, which reads `request.cf` defensively and is
-simply absent where there is nothing to read.
+Most of the set needs only `fetch`, the `Request`/`Response`/`URL` types and Web Crypto.
+Three things are Cloudflare's, and it is worth knowing which:
+
+| | What it uses | Off Cloudflare |
+| --- | --- | --- |
+| [`keyCache.ts`](../cloudflare/src/keyCache.ts) | `caches.default`, `ctx.waitUntil` | Injected through `JsonFetcher`, so substitute your own — shown below |
+| [`loginHint.ts`](../cloudflare/src/loginHint.ts) | `new HTMLRewriter()` | **Throws.** Not injected. Rewrite it for your runtime, or leave this piece out |
+| The verified-bot signal in [`agentDetection.ts`](../cloudflare/src/agentDetection.ts) | `request.cf` | Read behind an optional chain, so it is simply absent rather than broken |
+
+`loginHint.ts` is the one that bites: `HTMLRewriter` is a Workers global, so on Node, Deno or
+another edge runtime the first login page you pass to `injectLoginHint` throws a
+`ReferenceError` rather than returning a response.
 
 ### Configuration
 
@@ -70,6 +77,7 @@ import {
   poppyCanonicalRedirect,
   poppyDocument,
   protectedResourceMetadata,
+  versionedPoppyPath,
 } from "./agent-edge/discovery";
 
 // In your middleware, before it reaches your own routes:
@@ -80,6 +88,12 @@ if (request.method === "GET" || request.method === "HEAD") {
   }
   if (url.pathname === POPPY_PATH) {
     return poppyCanonicalRedirect(config, url) ?? poppyDocument(config, url);
+  }
+  // The alternates the document above links. Without this they 404 at your origin, and
+  // an agent that needs one of them is told the Company serves a version it does not.
+  const older = config.supportedVersions.find((v) => url.pathname === versionedPoppyPath(v));
+  if (older !== undefined) {
+    return poppyCanonicalRedirect(config, url) ?? poppyDocument(config, url, older);
   }
 }
 ```
@@ -104,13 +118,22 @@ const agent = await detectAgent(request, config, cachedJsonFetcher(ctx));
 // agent.status is "verified" | "unverified" | "none"
 ```
 
-`verified` means a valid Web Bot Auth signature, so the request proves which agent platform
-sent it. `unverified` means an agent-like signal that proves nothing — a user agent string,
-or Cloudflare's own verified-bot category. Treat the two differently; a user agent is a claim
-anyone can make.
+`verified` has two sources, and `detectAgent` does not distinguish them in the result:
 
-The third argument fetches and caches agent key directories. `cachedJsonFetcher` uses `caches.default` and
-`ctx.waitUntil`, so it is the one file that needs Cloudflare. It is injected rather than
+- a valid **Web Bot Auth signature**, which proves which agent platform sent the request and
+  sets `signatureAgent` to the origin it proved;
+- a **Cloudflare verified-bot category** you listed in `cloudflareAgentBotCategories`, which
+  is Cloudflare's judgement rather than a signature, and sets no `signatureAgent`.
+
+`unverified` is a signal that proves nothing by itself: a user agent that matches one of your
+patterns, or a Web Bot Auth signature that was offered and *failed* to verify. The second is
+worth logging — `claimedSignatureAgent` holds what it claimed to be.
+
+So if your trust policy needs cryptographic proof rather than a reputation signal, branch on
+`signatureAgent` being set, not on `status === "verified"` alone.
+
+The third argument fetches and caches agent key directories. `cachedJsonFetcher` uses
+`caches.default` and `ctx.waitUntil`, so it needs Cloudflare. It is injected rather than
 imported so you can substitute your own cache, or pass a bare `fetch`-based one:
 
 ```ts
@@ -181,12 +204,40 @@ the token, and hands it back.
 From your middleware, the redirect is one decision:
 
 ```ts
-if (agent.status !== "none" && pathMatches(url.pathname, config.loginPaths)) {
-  const target = new URL(frontDoorUrl);
+import { signAgentHint } from "./agent-edge/hint";
+
+const signedIn = hasCookie(request, config.agentSessionCookie);
+
+if (
+  agent.status !== "none" &&
+  config.mode === "route" &&          // monitor mode changes no traffic
+  config.frontDoorUrl &&
+  !signedIn &&                        // see below
+  pathMatches(url.pathname, config.loginPaths)
+) {
+  const target = new URL(config.frontDoorUrl);
   target.searchParams.set("return_to", url.toString());
-  return Response.redirect(target.toString(), 302);
+  if (config.hintSigningSecret) {
+    target.searchParams.set("agent_hint", await signAgentHint(agent, config.hintSigningSecret));
+  }
+  return new Response(null, {
+    status: 302,
+    headers: { location: target.toString(), "cache-control": "no-store" },
+  });
 }
 ```
+
+Three of those conditions are not decoration:
+
+- **`mode === "route"`.** `monitor` is the default and exists so you can deploy this and
+  change no traffic at all. A redirect that ignored it would make the safe default unsafe.
+- **`!signedIn`.** An agent the front door has already signed in comes back to the login page
+  carrying the session cookie. Send it to the front door again and it loops. This skips only
+  the convenience redirect — your site still checks the cookie's token itself.
+- **`frontDoorUrl` set.** There is nowhere to send it otherwise.
+
+The signed `agent_hint` carries what the edge verified, so the front door knows the agent was
+verified here rather than taking its word a second time. Both sides need the same secret.
 
 You have two ways to provide what it redirects to.
 
@@ -201,10 +252,9 @@ Descope's token and device authorization endpoints, which the issuer publishes i
 standard authorization server metadata. [`front-door/src/descope.ts`](../front-door/src/descope.ts)
 is the reference for what those calls look like.
 
-Signing the redirect is worth doing either way. `signAgentHint` in
-[`hint.ts`](../cloudflare/src/hint.ts) puts what the edge verified into a signed parameter, so
-the front door knows the agent was verified at the edge rather than taking the agent's word
-a second time. Both sides need the same secret.
+Either way, `signAgentHint` in [`hint.ts`](../cloudflare/src/hint.ts) is what the snippet
+above signs the hint with, and whatever you redirect to has to verify it with the same
+secret.
 
 ---
 
@@ -245,12 +295,28 @@ const scopes =
 the same way. An agent told which scope it lacks can go and ask for it.
 
 ```ts
-function challenge(status: number, error: string, description: string, scope?: string) {
+// Flattens to printable ASCII and caps the length — rule 2 explains why. Then escapes
+// the two characters that survive that and would still end the quoted string early.
+const headerSafe = (reason: string) =>
+  reason.replace(/[^ -~]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
+
+const quoted = (value: string) => `"${headerSafe(value).replace(/[\\"]/g, (c) => `\\${c}`)}"`;
+
+function challenge(
+  status: number,
+  error: string,
+  description: string,
+  scope?: string,
+  scheme: "Bearer" | "DPoP" = "Bearer",
+) {
   const params = [
-    `error="${error}"`,
-    `error_description="${description}"`,
-    scope ? `scope="${scope}"` : undefined,
-    `resource_metadata="${resourceMetadataUrl}"`,
+    `error=${quoted(error)}`,
+    `error_description=${quoted(description)}`,
+    scope ? `scope=${quoted(scope)}` : undefined,
+    // RFC 9449 section 5: a DPoP challenge names the algorithms you will verify a proof
+    // with, so a client whose key is the wrong kind learns it here rather than by retrying.
+    scheme === "DPoP" ? `algs=${quoted("ES256")}` : undefined,
+    `resource_metadata=${quoted(resourceMetadataUrl)}`,
   ].filter(Boolean);
 
   return Response.json(
@@ -258,7 +324,7 @@ function challenge(status: number, error: string, description: string, scope?: s
     {
       status,
       headers: {
-        "www-authenticate": `Bearer ${params.join(", ")}`,
+        "www-authenticate": `${scheme} ${params.join(", ")}`,
         "cache-control": "no-store",
       },
     },
@@ -270,18 +336,24 @@ Use `401 invalid_token` for a token you will not accept, and `403 insufficient_s
 `scope` for a real token that was never approved for this. An anonymous caller gets `401`
 carrying `resource_metadata`, which is how it learns where to get a token at all.
 
-**2. Keep `error_description` header-safe.** It ends up in `WWW-Authenticate`, where a
-newline is header injection and anything above U+00FF throws, because a header value is a
-ByteString. Descriptions quote real data — the email on a token, a failed query — so this is
-ordinary rather than exotic. Flatten to printable ASCII, collapse whitespace, and cap the
-length:
+Pass `"DPoP"` when the request carried a DPoP-bound token — see
+[Sender-constrained tokens](#sender-constrained-tokens). Answering such a client with a
+`Bearer` challenge tells it to retry as a bearer, which you then have to reject.
 
-```ts
-const headerSafe = (reason: string) =>
-  reason.replace(/[^ -~]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
-```
+**2. Keep `error_description` header-safe.** This is why `headerSafe` and `quoted` exist
+above, and why nothing reaches a parameter without going through them.
 
-An unflattened description turns a 401 into a 500, and the agent learns nothing at all.
+The description ends up in `WWW-Authenticate`, where a newline is header injection and
+anything above U+00FF throws, because a header value is a ByteString. An unflattened
+description turns a 401 into a 500 and the agent learns nothing at all.
+
+Flattening to printable ASCII is not sufficient on its own, though: `"` and `\` are both
+printable ASCII, so they survive it. A description quoting a value that contains a double
+quote would end the quoted string early and let the rest be read as further auth-params —
+which is why `quoted` escapes them as well.
+
+Descriptions quote real data — the email on a token, a failed query — so neither case is
+exotic.
 
 **3. Decide what no scope covers.** Some actions should be refused to any token with `act`,
 whatever it was approved for — changing a saved payment method, for example. That is a
@@ -334,14 +406,32 @@ MUST reject a DPoP-bound access token received as a bearer token. A gateway that
 the signature and waves the request through is not merely lenient; it has thrown away the
 binding that makes the token worth more than a password.
 
-Verify the proof on the request against the `cnf.jkt` of the **verified** token, never a
-value read from the token before checking it. Along with the key, check `htm` and `htu`
-against the request, `iat` against a short window, and `ath` against the access token.
+Verifying the proof is the whole of the work, and RFC 9449 §4.3 lists more of it than is
+obvious. On the proof JWT itself:
 
-`htu` is the one that bites at a gateway. The agent signs the URL it actually called, so
-verify against the public origin and path — not an internal hostname, and not a path your
-gateway has already rewritten. Verify before you rewrite, or keep the original around to
-verify against.
+- Its header has `typ: dpop+jwt` and an **asymmetric** `alg` you accept. Reject `none` and
+  any MAC algorithm.
+- Its signature verifies **against the `jwk` in its own header**.
+- The RFC 7638 thumbprint of that `jwk` equals the `cnf.jkt` of the **verified** access
+  token — never a `cnf` read before the token itself was checked.
+
+Then on its claims: `htm` and `htu` against the request, `iat` within a short window, and
+`ath` equal to the hash of the access token presented with it.
+
+The first three are a unit. Comparing `cnf.jkt` to the `jwk` the proof *claims*, without
+verifying the signature against that key, accepts a proof anyone can write — the token's
+`cnf.jkt` is not secret. Equally, verifying the signature without comparing the thumbprint
+accepts a well-formed proof made with some *other* key.
+
+Track `jti`, or issue a server nonce, so a proof captured inside the `iat` window cannot be
+replayed.
+
+`htu` is the one that bites at a gateway specifically. The agent signs the URL it actually
+called, so verify against the public origin and path — not an internal hostname, and not a
+path your gateway has already rewritten. Verify before you rewrite, or keep the original
+around to verify against.
+
+Refuse with the `DPoP` scheme, not `Bearer` — pass `"DPoP"` to the `challenge` helper above.
 
 ### Exchanging for a token your services already accept
 
@@ -392,6 +482,11 @@ Whatever the gateway exchanges into, its refusals still go back to the agent, so
 [Backend](#backend) apply there: `403 insufficient_scope` naming the scope, a header-safe
 `error_description`, and `resource_metadata` on a `401` so a client that has never seen your
 site can find the authorization server.
+
+With one change. The `challenge` helper there defaults to the `Bearer` scheme, and a request
+that arrived with `Authorization: DPoP` must be refused with `DPoP` (RFC 9449 §7.1), carrying
+the `algs` you accept. A `Bearer` challenge tells that client to come back as a bearer, which
+§7.2 then requires you to reject — so it retries into a refusal it cannot get out of.
 
 ---
 
