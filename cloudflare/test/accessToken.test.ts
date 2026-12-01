@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loadConfig, type Env } from "../src/config";
 import type { JsonFetcher } from "../src/agentDetection";
-import { validateAccessToken } from "../src/accessToken";
+import { invalidTokenResponse, validateAccessToken } from "../src/accessToken";
 import { withResourceMetadata, withScope } from "../src/challenge";
 
 const ISSUER = "https://api.descope.com/v1/apps/P123";
@@ -54,7 +54,11 @@ async function thumbprint(jwk: Record<string, unknown>): Promise<string> {
   return b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(JSON.stringify(canonical)))));
 }
 
-async function accessToken(claims: Record<string, unknown> = {}, header: Record<string, unknown> = {}): Promise<string> {
+async function accessToken(
+  claims: Record<string, unknown> = {},
+  header: Record<string, unknown> = {},
+  signer: CryptoKey = issuerKey.privateKey,
+): Promise<string> {
   const payload = {
     iss: ISSUER,
     aud: RESOURCE,
@@ -66,7 +70,7 @@ async function accessToken(claims: Record<string, unknown> = {}, header: Record<
     ...claims,
   };
   const signingInput = `${segment({ alg: "RS256", typ: "at+jwt", kid: "issuer-1", ...header })}.${segment(payload)}`;
-  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", issuerKey.privateKey, encoder.encode(signingInput));
+  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", signer, encoder.encode(signingInput));
   return `${signingInput}.${b64url(new Uint8Array(signature))}`;
 }
 
@@ -179,14 +183,17 @@ test("an expired token is refused", async () => {
   assert.match(result.reason, /expired/);
 });
 
-test("issuer metadata naming a different issuer is refused", async () => {
+// Metadata that names someone else means this site is pointed at the wrong issuer, or the
+// issuer is serving the wrong document. Either way the token is not what is broken, so it
+// goes to the origin rather than coming back as invalid_token.
+test("issuer metadata naming a different issuer is an outage, not a bad token", async () => {
   const result = await validateAccessToken(
     request({ authorization: `Bearer ${await accessToken()}` }),
     config,
     fetcher({ issuer: "https://somewhere-else.example" }),
     NOW,
   );
-  assert.equal(result.status, "invalid");
+  assert.equal(result.status, "unavailable");
   assert.match(result.reason, /different issuer/);
 });
 
@@ -312,17 +319,93 @@ test("a proof carrying private key material is refused", async () => {
   assert.match(result.reason, /private key material/);
 });
 
-test("a fetch failure is a refusal, not a crash", async () => {
+// An outage is not a bad token. Reporting one as `invalid_token` tells an agent to throw
+// away a token that was fine, so it re-authenticates against the issuer that is already
+// struggling. The origin validates too, so the request goes on to it instead.
+test("an issuer outage is not an invalid token", async () => {
   const result = await validateAccessToken(
     request({ authorization: `Bearer ${await accessToken()}` }),
     config,
     async () => {
-      throw new Error("jwks unreachable");
+      throw new Error("connect ECONNREFUSED 10.1.2.3:443");
     },
     NOW,
   );
-  assert.equal(result.status, "invalid");
-  assert.match(result.reason, /jwks unreachable/);
+  assert.equal(result.status, "unavailable");
+});
+
+test("an outage does not echo the upstream error back to the caller", async () => {
+  const result = await validateAccessToken(
+    request({ authorization: `Bearer ${await accessToken()}` }),
+    config,
+    async () => {
+      throw new Error("connect ECONNREFUSED 10.1.2.3:443");
+    },
+    NOW,
+  );
+  assert.doesNotMatch(result.reason, /ECONNREFUSED|10\.1\.2\.3/);
+});
+
+// A key set that doesn't parse is the issuer having a bad day, not the token being forged.
+test("a key set that is not a key set is an outage, not a bad token", async () => {
+  const result = await validateAccessToken(
+    request({ authorization: `Bearer ${await accessToken()}` }),
+    config,
+    async (url: string) =>
+      url.endsWith("/.well-known/oauth-authorization-server")
+        ? { issuer: ISSUER, jwks_uri: JWKS_URI }
+        : "<html>502 Bad Gateway</html>",
+    NOW,
+  );
+  assert.equal(result.status, "unavailable");
+});
+
+// When the issuer rotates, the new kid is correct and the cached key set is simply old.
+// Refusing it turns a routine rotation into every agent re-authenticating at once.
+test("a rotated kid is fetched once more before being refused", async () => {
+  const rotated = await crypto.subtle.generateKey(
+    { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+    true,
+    ["sign", "verify"],
+  );
+  const rotatedJwk = { ...stripPrivate(await crypto.subtle.exportKey("jwk", rotated.publicKey)), kid: "issuer-2" };
+  let refreshes = 0;
+  const rotating: JsonFetcher = async (url: string, options?: { refresh?: boolean }) => {
+    if (url === `${ISSUER}/.well-known/oauth-authorization-server`) return { issuer: ISSUER, jwks_uri: JWKS_URI };
+    if (url === JWKS_URI) {
+      if (options?.refresh) {
+        refreshes += 1;
+        return { keys: [issuerKey.publicJwk, rotatedJwk] };
+      }
+      return { keys: [issuerKey.publicJwk] };
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  };
+  const token = await accessToken({}, { kid: "issuer-2" }, rotated.privateKey);
+  const result = await validateAccessToken(request({ authorization: `Bearer ${token}` }), config, rotating, NOW);
+  assert.equal(result.status, "valid", result.reason);
+  assert.equal(refreshes, 1);
+});
+
+// --- the refusal it sends back ------------------------------------------------------------
+
+const META = "https://example.com/.well-known/oauth-protected-resource";
+
+// error_description carries the reason, and a reason can quote something the caller chose
+// (`unsupported alg ...`). A trailing backslash would escape the closing quote, so an RFC
+// 7230 parser reads resource_metadata as part of the description and the agent is left with
+// no way to discover anything.
+test("a reason ending in a backslash cannot escape its quote", () => {
+  const response = invalidTokenResponse({ status: "invalid", reason: "unsupported alg ES256\\" }, META, []);
+  const header = response.headers.get("www-authenticate") ?? "";
+  assert.doesNotMatch(header, /ES256\\"/);
+  assert.match(header, /resource_metadata="https:\/\/example\.com/);
+});
+
+test("a reason carrying a quote cannot end the parameter early", () => {
+  const response = invalidTokenResponse({ status: "invalid", reason: 'alg "none"' }, META, []);
+  const header = response.headers.get("www-authenticate") ?? "";
+  assert.equal(header.match(/"/g)?.length, 6);
 });
 
 // --- the challenge ----------------------------------------------------------------------
@@ -341,6 +424,14 @@ test("a challenge with no scope gains the resource's scopes", () => {
 test("a challenge that already names a scope is left alone", () => {
   const existing = 'Bearer error="insufficient_scope", scope="orders:write"';
   assert.equal(withScope(existing, ["orders:read", "orders:write"]), existing);
+});
+
+// `scope=` can appear inside a quoted value, and did: the origin's own description said
+// "needs scope=orders:write". Matching it there left the challenge with no scope parameter
+// at all, which is the one case this function exists to handle.
+test("a scope named inside a quoted value is not a scope parameter", () => {
+  const existing = 'Bearer error="insufficient_scope", error_description="needs scope=orders:write"';
+  assert.equal(withScope(existing, ["orders:write"]), `${existing}, scope="orders:write"`);
 });
 
 test("with no configured scopes the challenge is unchanged", () => {
