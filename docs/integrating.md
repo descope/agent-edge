@@ -206,6 +206,11 @@ From your middleware, the redirect is one decision:
 ```ts
 import { signAgentHint } from "./agent-edge/hint";
 
+const hasCookie = (request: Request, name: string) =>
+  (request.headers.get("cookie") ?? "")
+    .split(/;\s*/)
+    .some((part) => part.startsWith(`${name}=`) && part.length > name.length + 1);
+
 const signedIn = hasCookie(request, config.agentSessionCookie);
 
 if (
@@ -313,7 +318,7 @@ function challenge(
     `error=${quoted(error)}`,
     `error_description=${quoted(description)}`,
     scope ? `scope=${quoted(scope)}` : undefined,
-    // RFC 9449 section 5: a DPoP challenge names the algorithms you will verify a proof
+    // RFC 9449 section 7.1: a DPoP challenge names the algorithms you will verify a proof
     // with, so a client whose key is the wrong kind learns it here rather than by retrying.
     scheme === "DPoP" ? `algs=${quoted("ES256")}` : undefined,
     `resource_metadata=${quoted(resourceMetadataUrl)}`,
