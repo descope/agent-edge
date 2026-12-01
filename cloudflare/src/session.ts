@@ -261,6 +261,11 @@ async function verifyDelegation(
   const exp = asNumber(jwt.claims.exp);
   if (iat === undefined || exp === undefined) return { reason: "delegation has no iat or exp" };
   if (exp <= now) return { reason: "delegation has expired" };
+  // The 24-hour cap below measures from iat, so an iat in the future buys the delegation
+  // that much more life: iat a year ahead with a one-hour exp clears both checks and the
+  // delegated key is good for the year. The cap exists to bound a leaked key, so the
+  // window has to be anchored to now, not only to what the delegation says about itself.
+  if (iat > now + DEFAULT_SKEW_SECONDS) return { reason: "delegation iat is in the future" };
   if (exp - iat > MAX_DELEGATION_LIFETIME_SECONDS) {
     return { reason: "delegation lasts longer than 24 hours" };
   }

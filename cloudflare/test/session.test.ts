@@ -406,6 +406,32 @@ test("a delegation lasting more than 24 hours is refused", async () => {
   assert.match(result.reason, /24 hours/);
 });
 
+test("a delegation dated in the future is refused", async () => {
+  // An iat a year ahead with a one-hour exp clears both `exp > now` and the 24-hour cap,
+  // so without this check the delegated key stays good for that whole year — the opposite
+  // of what the 5.2 cap is for.
+  const iat = NOW + 365 * 24 * 3600;
+  const result = await verifySession(
+    request({ "poppy-session": await sessionJwt({ dlg: await delegation({ iat, exp: iat + 3600 }) }) }),
+    config,
+    fetcher(),
+    NOW,
+  );
+  assert.equal(result.status, "invalid");
+  assert.match(result.reason, /future/);
+});
+
+test("a delegation minted a clock-skew ahead is still accepted", async () => {
+  const iat = NOW + 60;
+  const result = await verifySession(
+    request({ "poppy-session": await sessionJwt({ dlg: await delegation({ iat, exp: iat + 3600 }) }) }),
+    config,
+    fetcher(),
+    NOW,
+  );
+  assert.equal(result.status, "verified", result.reason);
+});
+
 test("a delegation signed by a key the agent does not publish is refused", async () => {
   const stranger = await generateEc();
   const forged = await signJwt(
