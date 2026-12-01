@@ -13,6 +13,10 @@ Already running your own edge middleware? [Integrating with middleware you alrea
 have](docs/integrating.md) covers the three integration points — edge, redirect and backend —
 as pieces to call rather than a worker to deploy.
 
+Have an API or an MCP server for agents to call? [Exposing an API or an MCP server to
+agents](docs/apis-and-mcp.md) covers what to list in your Poppy document and what those
+endpoints owe an agent that arrives with a token.
+
 ## How it works
 
 Today an agent that reaches a login page asks the user for their password and signs in as them, so the site can't tell the two apart. With Agent Edge, the agent asks for access instead. The user approves it on their own device, and Descope issues a token that names both the user and the agent.
