@@ -27,7 +27,8 @@ It identifies agents. What they can do comes from the Descope token, which your 
 
 ## Install it
 
-You need a site proxied through Cloudflare, a Descope project, and Node.js 22.
+You need a site proxied through Cloudflare, a Descope project, and Node.js 22 or newer.
+(`.nvmrc` pins the version CI builds and tests on, which is newer than the minimum.)
 
 1. **Get the code.**
 
