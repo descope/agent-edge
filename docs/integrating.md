@@ -194,7 +194,9 @@ the edge is what knows the metadata URL when the origin does not.
 ## Redirect
 
 An agent that can open a browser does not need this. It finds the authorization server from
-your API's 401 and runs the standard authorization code flow.
+your API's 401 and runs the standard authorization code flow. What that API, or an MCP
+server beside it, has to publish for any of that to work is [Exposing an API or an MCP
+server to agents](apis-and-mcp.md).
 
 An agent that cannot — a computer-use agent in a cloud VM — needs somewhere to send the
 customer. That somewhere is a **front door**: a small service that starts a device flow or a
