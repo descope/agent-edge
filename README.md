@@ -9,6 +9,14 @@ It runs at the edge, in front of your site. It recognizes agents, shows them whe
 | [`cloudflare/`](cloudflare/) | The edge integration, a Cloudflare Worker |
 | [`front-door/`](front-door/) | An example front door, deployed in front of [Northbound](https://github.com/descope-sample-apps/northbound-sample-app) |
 
+Already running your own edge middleware? [Integrating with middleware you already
+have](docs/integrating.md) covers the three integration points — edge, redirect and backend —
+as pieces to call rather than a worker to deploy.
+
+Have an API or an MCP server for agents to call? [Exposing an API or an MCP server to
+agents](docs/apis-and-mcp.md) covers what to list in your Poppy document and what those
+endpoints owe an agent that arrives with a token.
+
 ## How it works
 
 Today an agent that reaches a login page asks the user for their password and signs in as them, so the site can't tell the two apart. With Agent Edge, the agent asks for access instead. The user approves it on their own device, and Descope issues a token that names both the user and the agent.
@@ -88,3 +96,7 @@ Validate the token like any Descope JWT, with a Descope backend SDK or at an API
 - When a token doesn't allow an action, ask for more. Browser agents go to the front door's [`/step-up`](front-door/README.md#step-up-for-purchases) to approve that one action. APIs return `403` with `WWW-Authenticate: Bearer error="insufficient_scope"`.
 
 Use the `x-descope-agent` headers for logging, not for authorization.
+
+[Integrating with middleware you already have](docs/integrating.md#backend) works this through
+in code: reading `sub`, `act.sub` and `scope`, refusing a missing scope with a `403` that
+names it, and keeping `error_description` safe to put in a header.
