@@ -32,8 +32,24 @@ export function withResourceMetadata(existing: string | null, metadataUrl: strin
  */
 export function withScope(existing: string, scopes: string[]): string {
   if (scopes.length === 0) return existing;
-  if (/[,\s]scope\s*=/i.test(existing) || /^\s*\w+\s+scope\s*=/i.test(existing)) return existing;
+  // Only a real auth-param counts. `scope=` inside a quoted value is prose — an origin that
+  // writes error_description="needs scope=orders:write" has named no scope the agent can
+  // parse, and leaving the challenge alone there is exactly the case this function is for.
+  const bare = existing.replace(/"(?:[^"\\]|\\.)*"/g, '""');
+  if (/[,\s]scope\s*=/i.test(bare) || /^\s*\w+\s+scope\s*=/i.test(bare)) return existing;
   return `${existing.trim()}, scope="${scopes.join(" ")}"`;
+}
+
+/**
+ * A value safe to put between the quotes of an auth-param (RFC 7230 section 3.2.6).
+ *
+ * Two separate hazards. Anything outside printable ASCII cannot go in a header at all —
+ * setting one throws — so it is flattened. And `"` or `\` would end the quoted string
+ * early, so that a parser reads the parameters after it as part of this one: a reason that
+ * quotes back something the caller chose is enough to swallow `resource_metadata`.
+ */
+export function quoted(value: string): string {
+  return value.replace(/[^ -~]+/g, " ").replace(/[\\"]/g, "'");
 }
 
 /**

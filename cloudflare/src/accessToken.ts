@@ -1,5 +1,6 @@
 import type { Config } from "./config";
 import type { JsonFetcher } from "./agentDetection";
+import { quoted } from "./challenge";
 import {
   asNumber,
   asString,
@@ -25,7 +26,15 @@ import {
  * "trust me, I checked" is only as good as the path between it and the origin.
  */
 
-export type TokenStatus = "valid" | "invalid" | "none";
+/**
+ * `invalid` is a token this worker checked and refused. `unavailable` is a token it could
+ * not check, because the issuer's metadata or keys could not be read. The two must not be
+ * confused: answering `invalid_token` to an outage tells a well-behaved agent its token is
+ * bad, so it discards a token that was fine and re-authenticates against the issuer that
+ * is already failing. A forged token is enough to trigger the fetch, so the confusion is
+ * reachable on purpose.
+ */
+export type TokenStatus = "valid" | "invalid" | "unavailable" | "none";
 
 export interface TokenResult {
   status: TokenStatus;
@@ -65,7 +74,10 @@ export async function validateAccessToken(
   try {
     return await validate(request, config, fetchJson, presented.token, now);
   } catch (error) {
-    return invalid(`validation error: ${String(error)}`);
+    // The real error is logged, not returned: the reason travels back to the caller in
+    // error_description, and an upstream host, port or stack trace is not the caller's.
+    console.error(JSON.stringify({ event: "token_validation_error", error: String(error) }));
+    return unavailable("the issuer's keys could not be checked");
   }
 }
 
@@ -83,7 +95,7 @@ async function validate(
   if (!isAlg(alg)) return invalid(`unsupported alg ${String(alg)}`);
 
   const key = await issuerKey(config, fetchJson, asString(jwt.header.kid));
-  if ("reason" in key) return invalid(key.reason);
+  if ("reason" in key) return key.unavailable ? unavailable(key.reason) : invalid(key.reason);
 
   if (!(await verifyJwtSignature(jwt, key.jwk, alg))) {
     return invalid("signature does not verify against the issuer's keys");
@@ -167,6 +179,12 @@ async function verifyDpopProof(
   if (iat === undefined) return { reason: "DPoP proof has no iat" };
   if (Math.abs(now - iat) > PROOF_WINDOW_SECONDS) return { reason: "DPoP proof iat is outside the window" };
 
+  // RFC 9449 section 11.1 also asks a resource server to remember the jti for the window
+  // above, so a captured proof cannot be played again. That needs storage shared across
+  // the edge — the cache here is per-colo, which would catch some replays and quietly miss
+  // others, and reads worse than not claiming it. So this checks the jti is present and
+  // replay protection is the origin's, within the 60 seconds the window allows, for the
+  // one method and URL the proof is bound to. See the README.
   if (!asString(proof.claims.jti)) return { reason: "DPoP proof has no jti" };
 
   // RFC 9449 section 4.3: on a request carrying a token, the proof covers it.
@@ -177,26 +195,44 @@ async function verifyDpopProof(
   return undefined;
 }
 
+type KeyLookup = { jwk: Jwk } | { reason: string; unavailable?: true };
+
 async function issuerKey(
   config: Config,
   fetchJson: JsonFetcher,
   kid: string | undefined,
-): Promise<{ jwk: Jwk } | { reason: string }> {
+): Promise<KeyLookup> {
   // Descope serves an inbound app's metadata under the issuer path, which is where RFC 8414
   // readers that append rather than insert will look for it too.
   const metadata = await fetchJson(`${config.issuer.replace(/\/$/, "")}/.well-known/oauth-authorization-server`);
-  if (!isRecord(metadata)) return { reason: "issuer metadata is not an object" };
+  // Everything down to the key set describes the issuer, not the token. A document that is
+  // missing, truncated or not JSON says the issuer is having a bad day; it says nothing
+  // about whoever is holding this token.
+  if (!isRecord(metadata)) return { reason: "issuer metadata is not readable", unavailable: true };
   if (asString(metadata.issuer) !== config.issuer) {
-    return { reason: "issuer metadata names a different issuer" };
+    return { reason: "issuer metadata names a different issuer", unavailable: true };
   }
 
   const jwksUri = asString(metadata.jwks_uri);
-  if (!jwksUri) return { reason: "issuer metadata has no jwks_uri" };
-  if (!jwksUri.startsWith("https://")) return { reason: "jwks_uri is not HTTPS" };
+  if (!jwksUri) return { reason: "issuer metadata has no jwks_uri", unavailable: true };
+  if (!jwksUri.startsWith("https://")) return { reason: "jwks_uri is not HTTPS", unavailable: true };
 
-  const keySet = await fetchJson(jwksUri);
+  const found = await keyFrom(await fetchJson(jwksUri), kid);
+  if ("jwk" in found) return found;
+
+  // A kid the cached set doesn't have is what a key rotation looks like from here, and the
+  // cache holds a key set for an hour. Without this, every correctly signed token minted
+  // after a rotation is refused until the entry expires — the agent is told a good token is
+  // bad and goes off to get another one, which will be signed with the same new key. Ask
+  // once for the current set; the fetcher rate-limits this so forged kids cannot drive it.
+  if (!kid) return found;
+  const refreshed = await keyFrom(await fetchJson(jwksUri, { refresh: true }), kid);
+  return refreshed;
+}
+
+function keyFrom(keySet: unknown, kid: string | undefined): KeyLookup {
   if (!isRecord(keySet) || !Array.isArray(keySet.keys)) {
-    return { reason: "jwks_uri did not return a key set" };
+    return { reason: "the issuer's key set is not readable", unavailable: true };
   }
   const keys = keySet.keys.filter(isRecord);
   // A key set with one key and a token with no kid is unambiguous; anything else needs one.
@@ -207,4 +243,32 @@ async function issuerKey(
 
 function invalid(reason: string): TokenResult {
   return { status: "invalid", reason };
+}
+
+function unavailable(reason: string): TokenResult {
+  return { status: "unavailable", reason };
+}
+
+/**
+ * A token the worker checked and refused. RFC 6750 section 3.1 calls this `invalid_token`
+ * with a 401, and section 7 of the Poppy spec adds the resource metadata and the scopes, so
+ * an agent can tell "your token is wrong" from "you need more than it carries".
+ *
+ * The description is the reason, which names the check that failed. That is a deliberate
+ * trade: it tells anyone holding a forged token which claim disagreed, and it is the only
+ * thing that makes an agent's failure diagnosable at all. The same trade, with the same
+ * reasoning, is already made by AGENT_DEBUG_REFUSALS in the Northbound sample. It is only
+ * ever a reason this worker wrote, and it is quoted on the way into the header.
+ */
+export function invalidTokenResponse(token: TokenResult, metadataUrl: string, scopes: string[]): Response {
+  const parts = [
+    'Bearer error="invalid_token"',
+    `error_description="${quoted(token.reason)}"`,
+    `resource_metadata="${quoted(metadataUrl)}"`,
+  ];
+  if (scopes.length > 0) parts.push(`scope="${quoted(scopes.join(" "))}"`);
+  return Response.json(
+    { error: "invalid_token", error_description: token.reason },
+    { status: 401, headers: { "www-authenticate": parts.join(", "), "cache-control": "no-store" } },
+  );
 }

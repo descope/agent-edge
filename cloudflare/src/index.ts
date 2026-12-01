@@ -5,7 +5,7 @@ import { agentsPage, isResourceMetadataPath, metadataUrl, POPPY_PATH, poppyCanon
 import { signAgentHint } from "./hint";
 import { cachedJsonFetcher } from "./keyCache";
 import { injectLoginHint } from "./loginHint";
-import { validateAccessToken, type TokenResult } from "./accessToken";
+import { invalidTokenResponse, validateAccessToken, type TokenResult } from "./accessToken";
 
 /** Headers this worker sets for the origin. Incoming copies are always stripped. */
 const AGENT_HEADERS = [
@@ -116,7 +116,19 @@ export default {
           method: request.method,
           path: url.pathname,
         }));
-        return invalidTokenResponse(config, token);
+        return invalidTokenResponse(token, metadataUrl(config), config.scopes);
+      }
+      // Could not check it, so it says nothing about the token. The request goes to the
+      // origin, which validates it too — the worker only ever added a second opinion here,
+      // and the headers below are left off, so the origin is told no identity this worker
+      // could not stand behind.
+      if (token.status === "unavailable") {
+        console.error(JSON.stringify({
+          event: "access_token_unchecked",
+          reason: token.reason,
+          method: request.method,
+          path: url.pathname,
+        }));
       }
     }
 
@@ -218,29 +230,6 @@ function blocked(request: Request, config: Config): Response {
     return new Response(html, { status: 403, headers: { ...headers, "content-type": "text/html; charset=utf-8" } });
   }
   return Response.json({ error: "agent_not_allowed", message }, { status: 403, headers });
-}
-
-/**
- * A token the worker could not verify. RFC 6750 section 3.1 calls this `invalid_token` with
- * a 401, and section 7 of the Poppy spec adds the resource metadata and the scopes, so an
- * agent can tell "your token is wrong" from "you need more than it carries".
- *
- * The description is the reason, which names the check that failed. That is a deliberate
- * trade: it tells anyone holding a forged token which claim disagreed, and it is the only
- * thing that makes an agent's failure diagnosable at all. The same trade, with the same
- * reasoning, is already made by AGENT_DEBUG_REFUSALS in the Northbound sample.
- */
-function invalidTokenResponse(config: Config, token: TokenResult): Response {
-  const parts = [
-    'Bearer error="invalid_token"',
-    `error_description="${token.reason.replace(/[^ -~]+/g, " ").replace(/"/g, "'")}"`,
-    `resource_metadata="${metadataUrl(config)}"`,
-  ];
-  if (config.scopes.length > 0) parts.push(`scope="${config.scopes.join(" ")}"`);
-  return Response.json(
-    { error: "invalid_token", error_description: token.reason },
-    { status: 401, headers: { "www-authenticate": parts.join(", "), "cache-control": "no-store" } },
-  );
 }
 
 function escapeHtml(value: string): string {
