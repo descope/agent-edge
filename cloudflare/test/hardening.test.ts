@@ -33,6 +33,52 @@ const ctx = {
   passThroughOnException: () => {},
 } as unknown as ExecutionContext;
 
+/** A cache that actually remembers, for the refresh cooldown. */
+function statefulCache() {
+  const store = new Map<string, Response>();
+  g.caches = {
+    default: {
+      match: async (req: Request) => store.get(req.url)?.clone(),
+      put: async (req: Request, res: Response) => { store.set(req.url, res); },
+    },
+  };
+  return store;
+}
+
+// A refresh exists so a key rotation doesn't refuse correctly signed tokens for an hour.
+// It is rate-limited because a token can name any kid it likes, and a made-up one would
+// otherwise buy the sender a fetch to the issuer on every single request.
+test("a refresh reaches the network once per cooldown", async () => {
+  statefulCache();
+  const pending: Promise<unknown>[] = [];
+  const counting = {
+    waitUntil: (p: Promise<unknown>) => { pending.push(p); },
+    passThroughOnException: () => {},
+  } as unknown as ExecutionContext;
+  let fetches = 0;
+  globalThis.fetch = (async () => {
+    fetches += 1;
+    return new Response(JSON.stringify({ keys: [] }), { headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+
+  const fetchJson = cachedJsonFetcher(counting);
+  const url = "https://issuer.test/jwks.json";
+
+  await fetchJson(url);
+  await Promise.all(pending);
+  assert.equal(fetches, 1, "cold cache fetches");
+
+  await fetchJson(url);
+  assert.equal(fetches, 1, "a warm cache does not");
+
+  await fetchJson(url, { refresh: true });
+  await Promise.all(pending);
+  assert.equal(fetches, 2, "a refresh sets the cached copy aside");
+
+  await fetchJson(url, { refresh: true });
+  assert.equal(fetches, 2, "and the next one waits for the cooldown");
+});
+
 /** Captures what the worker forwards to the origin. */
 function captureOrigin(): Request[] {
   const seen: Request[] = [];
