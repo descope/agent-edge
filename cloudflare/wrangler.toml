@@ -93,6 +93,12 @@ RESOURCE_URL = "https://example.com/api"
 # (see README) and forwards everything deeper under that prefix to you.
 # POPPY_APIS = """[{"url": "/api/agent/v1/openapi.json", "description": "Browse the catalog and place orders"}]"""
 
+# Where agents read your task coverage (Poppy section 9): skills that explain how to do a
+# task with your APIs, such as buying, and the tasks you don't offer agents. Your site serves
+# the endpoint itself; a path is resolved against the host the document was asked for.
+# Leave it unset unless that endpoint answers: agents fetch it before they start a task.
+# POPPY_TASKS_ENDPOINT = "/poppy/tasks"
+
 # Paths where a human would sign in. Agents that hit these get the login hint, and in route mode
 # get sent to the front door once FRONT_DOOR_URL is set.
 # A trailing * matches a prefix.

@@ -17,6 +17,11 @@ export interface Env {
    * [{"url": "/openapi.json", "description": "Browse and buy"}]
    */
   POPPY_APIS?: string;
+  /**
+   * Where agents get the site's task coverage (Poppy section 9): skills, excluded tasks and
+   * feedback. A path on your own site, or an absolute https URL: "/poppy/tasks".
+   */
+  POPPY_TASKS_ENDPOINT?: string;
   SUPPORTED_VERSIONS?: string;
   AUTHORIZATION_DETAILS_TYPES?: string;
   LOGIN_PATHS?: string;
@@ -74,6 +79,8 @@ export interface Config {
   scopeDescriptions?: Record<string, string>;
   scopeHints?: Record<string, ScopeHint>;
   apis: PoppyApi[];
+  /** The tasks endpoint as configured, a path or URL, resolved per request. */
+  tasksEndpoint?: string;
   /** Older protocol versions served alongside the one poppy.json names (3.4). */
   supportedVersions: string[];
   authorizationDetailsTypes: string[];
@@ -94,6 +101,28 @@ function list(value: string | undefined): string[] {
     .split(",")
     .map((item) => item.trim())
     .filter(Boolean);
+}
+
+/**
+ * The Poppy `tasks.endpoint`. Same bargain as POPPY_APIS: a value that isn't a URL or a path
+ * costs the site that field, logged, and nothing else. Checked with a base here so that
+ * resolving it against the requested origin later cannot throw. Section 3.1 requires HTTPS,
+ * so an absolute URL on any other scheme is dropped too.
+ */
+function poppyTasksEndpoint(value: string | undefined): string | undefined {
+  const endpoint = value?.trim();
+  if (!endpoint) return undefined;
+  const resolved = URL.canParse(endpoint, "https://site.invalid")
+    ? new URL(endpoint, "https://site.invalid")
+    : undefined;
+  if (!resolved || resolved.protocol !== "https:") {
+    console.error(JSON.stringify({
+      event: "config_error",
+      error: "POPPY_TASKS_ENDPOINT is not a path or an https URL",
+    }));
+    return undefined;
+  }
+  return endpoint;
 }
 
 /**
@@ -264,6 +293,7 @@ export function loadConfig(env: Env): Config {
     scopeDescriptions: poppyScopes(env.POPPY_SCOPES),
     scopeHints: poppyScopeHints(env.POPPY_SCOPE_HINTS),
     apis: poppyApis(env.POPPY_APIS),
+    tasksEndpoint: poppyTasksEndpoint(env.POPPY_TASKS_ENDPOINT),
     supportedVersions: supportedVersions(env.SUPPORTED_VERSIONS, POPPY_VERSION),
     authorizationDetailsTypes: list(env.AUTHORIZATION_DETAILS_TYPES),
     loginPaths: list(env.LOGIN_PATHS),
