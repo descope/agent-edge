@@ -159,6 +159,7 @@ interface Poppy {
   };
   web: Record<string, unknown>;
   apis?: { type: string; url: string; description?: string }[];
+  tasks?: { endpoint: string };
 }
 
 const SITE = new URL("https://example.com/.well-known/poppy.json");
@@ -272,6 +273,30 @@ test("an absolute API URL and an explicit type are kept", async () => {
     POPPY_APIS: '[{"type": "mcp", "url": "https://api.example.com/mcp"}]',
   })).apis;
   assert.deepEqual(apis, [{ type: "mcp", url: "https://api.example.com/mcp" }]);
+});
+
+test("the tasks endpoint is listed only when configured, resolved against the asked-for host", async () => {
+  assert.equal("tasks" in (await poppy()), false);
+
+  const POPPY_TASKS_ENDPOINT = "/poppy/tasks";
+  assert.deepEqual((await poppy({ POPPY_TASKS_ENDPOINT })).tasks, {
+    endpoint: "https://example.com/poppy/tasks",
+  });
+  const onWww = await poppy({ POPPY_TASKS_ENDPOINT }, new URL("https://www.example.com/.well-known/poppy.json"));
+  assert.equal(onWww.tasks?.endpoint, "https://www.example.com/poppy/tasks");
+
+  const elsewhere = await poppy({ POPPY_TASKS_ENDPOINT: "https://api.example.com/poppy/tasks" });
+  assert.equal(elsewhere.tasks?.endpoint, "https://api.example.com/poppy/tasks");
+});
+
+// Section 3.1: tasks.endpoint is an HTTPS URL. One a site can't serve over HTTPS, or that
+// isn't a URL at all, costs the field and nothing else.
+test("an unusable POPPY_TASKS_ENDPOINT costs the tasks field, not the document", async () => {
+  for (const POPPY_TASKS_ENDPOINT of ["http://example.com/poppy/tasks", "ftp://x/tasks", "https://", "   "]) {
+    const body = await poppy({ POPPY_TASKS_ENDPOINT });
+    assert.equal("tasks" in body, false, POPPY_TASKS_ENDPOINT);
+    assert.equal(body.auth.issuer, "https://api.descope.com/P123", POPPY_TASKS_ENDPOINT);
+  }
 });
 
 test("a broken POPPY_APIS costs the apis list, not the document", async () => {
