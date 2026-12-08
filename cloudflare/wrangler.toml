@@ -47,6 +47,12 @@ RESOURCE_URL = "https://example.com/api"
 # omitted from the metadata rather than published empty.
 #
 # SCOPES_SUPPORTED = "orders:read,orders:write"
+#
+# Also list them in your domain's own metadata (/.well-known/oauth-protected-resource), which
+# is where Poppy agents look when your issuer, like Descope's, lists only OIDC scopes. Off by
+# default: an agent that then asks for the scopes against your domain as the resource gets
+# every scope rejected if your authorization server has no resource registered for it.
+# SITE_LISTS_SCOPES = "true"
 # AUTHORIZATION_DETAILS_TYPES = "purchase"
 
 # The Poppy discovery document at /.well-known/poppy.json. It names your organization and
