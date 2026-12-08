@@ -8,6 +8,11 @@ export interface Env {
   /** The organization's domain in the Poppy document. Defaults to the RESOURCE_URL host. */
   SITE_DOMAIN?: string;
   SCOPES_SUPPORTED?: string;
+  /**
+   * "true" to list SCOPES_SUPPORTED in the domain's own metadata too, not only the resource's.
+   * Off by default: see protectedResourceMetadata in discovery.ts for what it can cost.
+   */
+  SITE_LISTS_SCOPES?: string;
   /** Scopes the Poppy document asks agents to request in the device flow. Defaults to openid. */
   POPPY_SCOPES?: string;
   POPPY_SCOPE_HINTS?: string;
@@ -76,6 +81,7 @@ export interface Config {
   resourceUrl: string;
   siteDomain: string;
   scopes: string[];
+  siteListsScopes: boolean;
   scopeDescriptions?: Record<string, string>;
   scopeHints?: Record<string, ScopeHint>;
   apis: PoppyApi[];
@@ -290,6 +296,7 @@ export function loadConfig(env: Env): Config {
     resourceUrl: requiredUrl("RESOURCE_URL", env.RESOURCE_URL),
     siteDomain: env.SITE_DOMAIN?.trim() || new URL(requiredUrl("RESOURCE_URL", env.RESOURCE_URL)).host,
     scopes: list(env.SCOPES_SUPPORTED),
+    siteListsScopes: env.SITE_LISTS_SCOPES === "true",
     scopeDescriptions: poppyScopes(env.POPPY_SCOPES),
     scopeHints: poppyScopeHints(env.POPPY_SCOPE_HINTS),
     apis: poppyApis(env.POPPY_APIS),

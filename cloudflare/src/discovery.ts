@@ -77,6 +77,15 @@ export function requestedResource(url: URL): string {
  * An empty `valid` list is the tell. It does not mean these scopes are refused; it means
  * nothing was found to judge them against.
  *
+ * SITE_LISTS_SCOPES PUTS THEM BACK, ON PURPOSE. Poppy 1.0 says a Company SHOULD list its
+ * scopes in the issuer's metadata or in the domain's (3.2, 4.7), and an agent may ignore the
+ * ones only an API's own metadata lists. Muse does: with Descope's issuer listing only OIDC
+ * scopes and the domain document listing none, it concluded the site offered no scope it
+ * could request, and never signed in. A 1.0 agent leaves `resource` out of sign-in (4.5), so
+ * the failure above, which came from asking against the domain, may not recur. The setting
+ * copies only `scopes_supported`; authorization details stay the resource's. If agents start
+ * failing with `valid=[]` again, turn it off.
+ *
  * ABSENT BEATS EMPTY. Both lists are OPTIONAL in RFC 9728 §2, and `"scopes_supported": []`
  * is not the same statement as leaving it out: it claims this resource accepts no scopes at
  * all. A site that hasn't listed its scopes yet has not made that claim, so neither does
@@ -91,7 +100,9 @@ export function protectedResourceMetadata(config: Config, url: URL): Response | 
     resource,
     resource_name: config.siteName,
     authorization_servers: [config.issuer],
-    ...(speaksForTheResource && config.scopes.length ? { scopes_supported: config.scopes } : {}),
+    ...((speaksForTheResource || config.siteListsScopes) && config.scopes.length
+      ? { scopes_supported: config.scopes }
+      : {}),
     ...(speaksForTheResource && config.authorizationDetailsTypes.length
       ? { authorization_details_types_supported: config.authorizationDetailsTypes }
       : {}),

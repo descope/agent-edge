@@ -99,6 +99,24 @@ test("the site's document links the domain to the issuer, and claims no scopes o
 });
 
 // A Company whose domain IS the resource has one document, not two, and it carries everything.
+// Poppy 3.2 / 4.7: agents read scopes from the issuer's or the domain's metadata. With a
+// hosted issuer listing only OIDC scopes, this is how a site says what an agent may request.
+test("SITE_LISTS_SCOPES puts the scopes, and only the scopes, on the domain document", async () => {
+  const overrides = {
+    SCOPES_SUPPORTED: "orders:read,orders:write",
+    AUTHORIZATION_DETAILS_TYPES: "purchase",
+    SITE_LISTS_SCOPES: "true",
+  };
+  const site = await siteMetadata("https://example.com", overrides);
+  assert.deepEqual(site.scopes_supported, ["orders:read", "orders:write"]);
+  assert.equal(site.authorization_details_types_supported, undefined);
+  assert.deepEqual((await metadata(overrides)).scopes_supported, ["orders:read", "orders:write"]);
+
+  // Anything but "true" leaves the default alone, and an empty list is still left out.
+  assert.equal((await siteMetadata("https://example.com", { ...overrides, SITE_LISTS_SCOPES: "yes" })).scopes_supported, undefined);
+  assert.equal("scopes_supported" in (await siteMetadata("https://example.com", { SITE_LISTS_SCOPES: "true" })), false);
+});
+
 test("when RESOURCE_URL is the origin, that one document keeps its scopes", async () => {
   const site = await siteMetadata("https://example.com", {
     RESOURCE_URL: "https://example.com",
