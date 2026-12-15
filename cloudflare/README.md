@@ -125,10 +125,33 @@ Then have your site accept the tokens. See [Accepting the tokens in your backend
 | `POPPY_SCOPES`, `POPPY_SCOPE_HINTS` | What each scope lets an agent do, and how consequential it is, written into the Poppy document as JSON |
 | `SUPPORTED_VERSIONS` | Further protocol versions to serve beside the preferred one (`1.0`), comma separated. Each gets its own document at `/poppy/<version>.json`, named in `supported_versions`. **This adds to `0.4`, it does not replace it:** `0.4` is served whatever you set here, so agents built against that draft keep working — before 1.0 an agent refuses a document whose `major.minor` it does not implement, so it cannot read the 1.0 one. Set it to `""` to serve `1.0` alone. |
 | `POPPY_APIS` | APIs the Poppy document advertises, as JSON. Paths are resolved against the host it was asked for. |
+| `VALIDATE_ACCESS_TOKENS` | `true` verifies the access token on `API_PATHS` against your issuer — signature, `iss`, `aud`, expiry, and the DPoP proof when the token is bound — and refuses a bad one with `401 invalid_token` instead of passing it to your origin. A valid one is forwarded as `x-descope-agent-subject` and `x-descope-agent-scope`. Requests with no token pass through, since an API may have public operations. Off by default. Your origin should still validate: this is a filter, not a substitute — see [what it does not check](#what-the-edge-does-not-check). |
 | `AGENT_SESSION_COOKIE` | The front door's session cookie. Defaults to `DS`. |
 | `UPSTREAM_ORIGIN` | Local testing only: the site to forward to |
 
 The code is in `src/`: `index.ts` handles each request, `agentDetection.ts` finds agents, `discovery.ts` serves `/agents`, the metadata and the Poppy document, and `loginHint.ts` writes the login-page box. If your site already serves `/agents`, remove that route from `index.ts`.
+
+## What the edge does not check
+
+Two things are deliberately left to your origin, because the edge cannot do them honestly.
+
+**Replaying a DPoP proof.** A proof is checked for signature, for the key matching the
+token's `cnf.jkt`, for `htm`, `htu` and `ath`, and for an `iat` inside a 60-second window.
+It is not checked against proofs already seen. RFC 9449 section 11.1 asks a resource server
+to remember each `jti` for that window, which needs storage shared across every edge
+location; the cache here is per-location, so it would stop some replays and silently miss
+others. Within those 60 seconds, a captured request can be sent again to the same method
+and URL — which matters for anything that is not idempotent. Your origin holds the `jti`,
+or treats the write as one it can be asked to do twice.
+
+**Whether the token was revoked.** Signature and expiry are all the edge sees. A token
+withdrawn before it expires still verifies here.
+
+The worker also has a third answer besides valid and invalid: when the issuer's metadata or
+keys cannot be read, the request goes to your origin unchanged and nothing is added to it.
+That is logged as `access_token_unchecked`. An outage at the issuer is not evidence against
+a token, and answering `401 invalid_token` to one would have every agent throw away a
+working token and queue up to get another.
 
 ## Test it
 

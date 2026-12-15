@@ -5,9 +5,15 @@ import { agentsPage, isResourceMetadataPath, metadataUrl, POPPY_PATH, poppyCanon
 import { signAgentHint } from "./hint";
 import { cachedJsonFetcher } from "./keyCache";
 import { injectLoginHint } from "./loginHint";
+import { invalidTokenResponse, validateAccessToken, type TokenResult } from "./accessToken";
 
 /** Headers this worker sets for the origin. Incoming copies are always stripped. */
-const AGENT_HEADERS = ["x-descope-agent", "x-descope-agent-origin"];
+const AGENT_HEADERS = [
+  "x-descope-agent",
+  "x-descope-agent-origin",
+  "x-descope-agent-subject",
+  "x-descope-agent-scope",
+];
 
 /**
  * Set on every request the worker forwards. If one comes back, the worker is forwarding
@@ -97,17 +103,56 @@ export default {
     if (action === "redirect") return redirectToFrontDoor(agent, config, url);
     if (action === "block") return blocked(request, config);
 
+    // The access token, on the paths that take one. A request with no token passes through
+    // untouched: an API may well have public operations, and refusing them here would be
+    // the worker inventing an authorization rule the origin never asked for.
+    let token: TokenResult = { status: "none", reason: "validation off" };
+    if (config.validateAccessTokens && pathMatches(url.pathname, config.apiPaths)) {
+      token = await validateAccessToken(request, config, cachedJsonFetcher(ctx));
+      if (token.status === "invalid") {
+        console.log(JSON.stringify({
+          event: "access_token_invalid",
+          reason: token.reason,
+          method: request.method,
+          path: url.pathname,
+        }));
+        return invalidTokenResponse(token, metadataUrl(config), config.scopes);
+      }
+      // Could not check it, so it says nothing about the token. The request goes to the
+      // origin, which validates it too — the worker only ever added a second opinion here,
+      // and the headers below are left off, so the origin is told no identity this worker
+      // could not stand behind.
+      if (token.status === "unavailable") {
+        console.error(JSON.stringify({
+          event: "access_token_unchecked",
+          reason: token.reason,
+          method: request.method,
+          path: url.pathname,
+        }));
+      }
+    }
+
     // Forward to the origin with trustworthy agent headers.
     const forwarded = withoutAgentHeaders(request);
     if (agent.status !== "none") {
       forwarded.headers.set("x-descope-agent", agent.status);
       if (agent.signatureAgent) forwarded.headers.set("x-descope-agent-origin", agent.signatureAgent);
     }
+    // Only ever set from a token this worker validated. The incoming copies were
+    // stripped above, so the origin can trust these the way it trusts x-descope-agent.
+    if (token.status === "valid") {
+      if (token.subject) forwarded.headers.set("x-descope-agent-subject", token.subject);
+      forwarded.headers.set("x-descope-agent-scope", (token.scopes ?? []).join(" "));
+    }
     let response = await fetch(new Request(upstreamUrl(url, config), forwarded));
 
-    // Point MCP and OAuth clients at the metadata when the API turns them away.
-    if (response.status === 401 && pathMatches(url.pathname, config.apiPaths)) {
-      response = addDiscoveryChallenge(response, metadataUrl(config));
+    // Point MCP and OAuth clients at the metadata when the API turns them away, and name
+    // the scopes if the origin didn't. Poppy section 7 wants them on both refusals: a 401
+    // carrying no scopes leaves an agent nothing to act on, which is how sign-in loops
+    // start.
+    if ((response.status === 401 || response.status === 403) &&
+        pathMatches(url.pathname, config.apiPaths)) {
+      response = addDiscoveryChallenge(response, metadataUrl(config), config.scopes);
     }
 
     // Show browser agents the way to /agents on the human login page.
