@@ -31,7 +31,7 @@ flowchart LR
   edge -- "everything else, with agent headers" --> site[Your site]
   site -- "401 from API" --> edge
   edge -- "401 + resource_metadata" --> agent
-  door -- "user approves" --> token["Token: user as sub, agent as act"]
+  door -- "user approves" --> token["Token: user as sub, agent as azp"]
   token --> agent
   agent -- "token" --> site
 ```
@@ -72,7 +72,7 @@ sequenceDiagram
   A->>U: "Open this link to approve"
   U->>D: Signs in and approves
   F->>D: Polls for the token
-  D-->>F: Token: user as sub, agent as act, read-only scope
+  D-->>F: Token: user as sub, agent as azp, read-only scope
   F-->>A: Session cookie, then back to your site
   A->>E: Requests to your site, signed in as the user
   E->>S: Forward
@@ -92,13 +92,13 @@ The approval link opens a Descope flow that you configure on the inbound app. It
 
 Validate the token like any Descope JWT, with a Descope backend SDK or at an API gateway that checks JWTs: signature, issuer, audience, and expiry. Then use its claims:
 
-- `sub` is the customer and `act.sub` is the agent. Record the agent on writes, so support can tell them apart.
+- `sub` is the customer and `azp` is the agent's client ID. A token the agent got by token exchange also names the agent in `act.sub`. Record the agent on writes, so support can tell them apart.
 - `scope` says what the customer approved. Northbound requires `orders:read` to sign an agent in and `orders:write` to check out.
-- Refuse sensitive changes, such as payment methods, from any token with `act`.
+- Refuse sensitive changes, such as payment methods, from any token whose `azp` is an agent or that carries `act`. Tokens from the device flow carry no `act`, so checking `act` alone lets them through.
 - When a token doesn't allow an action, ask for more. Browser agents go to the front door's [`/step-up`](front-door/README.md#step-up-for-purchases) to approve that one action. APIs return `403` with `WWW-Authenticate: Bearer error="insufficient_scope"`.
 
 Use the `x-descope-agent` headers for logging, not for authorization.
 
 [Integrating with middleware you already have](docs/integrating.md#backend) works this through
-in code: reading `sub`, `act.sub` and `scope`, refusing a missing scope with a `403` that
+in code: reading `sub`, `azp` and `scope`, refusing a missing scope with a `403` that
 names it, and keeping `error_description` safe to put in a header.

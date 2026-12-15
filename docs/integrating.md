@@ -285,15 +285,17 @@ const { payload } = await jwtVerify(token, jwks, {
 });
 
 const customer = payload.sub;
-const agent = (payload.act as { sub?: string } | undefined)?.sub;
+const agent = payload.azp as string | undefined;
 const scopes =
   typeof payload.scope === "string" ? payload.scope.split(" ").filter(Boolean) : [];
 ```
 
 - **`sub` is the customer.** The token acts for a person, and that person is who your
   authorization is about.
-- **`act.sub` is the agent.** Its presence is what tells you this is not the customer at a
-  keyboard. Record it on writes so support can tell the two apart later.
+- **`azp` is the agent.** A token from the device or authorization code flow names the
+  agent's client in `azp` and has no `act`. Descope adds `act` only on token exchange, and
+  `act.sub` is then the client that did the exchange. Record the agent on writes so support
+  can tell the two apart later.
 - **`scope` is what the customer approved** — not what the agent asked for.
 
 ### Three rules worth getting right
