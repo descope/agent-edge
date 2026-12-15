@@ -286,6 +286,8 @@ const { payload } = await jwtVerify(token, jwks, {
 
 const customer = payload.sub;
 const agent = payload.azp as string | undefined;
+// isAgentClient is yours: true for agent client IDs, false for your own apps.
+const isAgent = isAgentClient(agent) || payload.act !== undefined;
 const scopes =
   typeof payload.scope === "string" ? payload.scope.split(" ").filter(Boolean) : [];
 ```
@@ -294,7 +296,8 @@ const scopes =
   authorization is about.
 - **`azp` is the agent.** A token from the device or authorization code flow names the
   agent's client in `azp` and has no `act`. Descope adds `act` only on token exchange, and
-  `act.sub` is then the client that did the exchange. Record the agent on writes so support
+  `act.sub` is then the client that did the exchange. Count a token as an agent's when its
+  `azp` is an agent client or it carries `act`, and record the agent on writes so support
   can tell the two apart later.
 - **`scope` is what the customer approved** — not what the agent asked for.
 
@@ -364,12 +367,12 @@ which is why `quoted` escapes them as well.
 Descriptions quote real data — the email on a token, a failed query — so neither case is
 exotic.
 
-**3. Decide what no scope covers.** Some actions should be refused to any token with `act`,
-whatever it was approved for — changing a saved payment method, for example. That is a
+**3. Decide what no scope covers.** Some actions should be refused to any token an agent
+holds, whatever it was approved for — changing a saved payment method, for example. That is a
 decision, not an oversight, and it belongs next to the data:
 
 ```ts
-if (agent) {
+if (isAgent) {
   return { error: "An AI assistant cannot change your account details." };
 }
 ```
