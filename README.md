@@ -92,7 +92,7 @@ The approval link opens a Descope flow that you configure on the inbound app. It
 
 Validate the token like any Descope JWT, with a Descope backend SDK or at an API gateway that checks JWTs: signature, issuer, audience, and expiry. Then use its claims:
 
-- `sub` is the customer and `azp` is the agent's client ID. A token the agent got by token exchange also names the agent in `act.sub`. Record the agent on writes, so support can tell them apart.
+- `sub` is the customer and `azp` is the agent's client ID. On a token from token exchange, `act.sub` is the client that did the exchange, such as your gateway, not the agent. Record the agent on writes, so support can tell them apart.
 - `scope` says what the customer approved. Northbound requires `orders:read` to sign an agent in and `orders:write` to check out.
 - Refuse sensitive changes, such as payment methods, from any token whose `azp` is an agent or that carries `act`. Tokens from the device flow carry no `act`, so checking `act` alone lets them through.
 - When a token doesn't allow an action, ask for more. Browser agents go to the front door's [`/step-up`](front-door/README.md#step-up-for-purchases) to approve that one action. APIs return `403` with `WWW-Authenticate: Bearer error="insufficient_scope"`.
