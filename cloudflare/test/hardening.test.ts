@@ -107,3 +107,19 @@ test("key directory redirects are not followed", async () => {
   await assert.rejects(cachedJsonFetcher(ctx)("https://agent.test/dir"), /302/);
   assert.equal(init?.redirect, "manual");
 });
+
+test("token checks guard configured paths before forwarding and default to off", async () => {
+  const seen = captureOrigin();
+  const request = (path: string) => new Request("https://example.com" + path);
+  const enabled = { ...env, CHECK_ACCESS_TOKENS: "true" };
+  const denied = await worker.fetch(request("/api/orders") as never, enabled, ctx);
+  assert.equal(denied.status, 401);
+  const challenge = denied.headers.get("www-authenticate")!;
+  assert.match(challenge, /Bearer resource_metadata="https:\/\/example.com\/.well-known\/oauth-protected-resource\/api"/);
+  assert.match(challenge, /DPoP resource_metadata=/);
+  assert.doesNotMatch(challenge, /error=/);
+  assert.equal(seen.length, 0);
+  await worker.fetch(request("/api/orders") as never, env, ctx);
+  await worker.fetch(request("/about") as never, enabled, ctx);
+  assert.deepEqual(seen.map(req => new URL(req.url).pathname), ["/api/orders", "/about"]);
+});

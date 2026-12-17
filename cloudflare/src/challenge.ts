@@ -25,3 +25,14 @@ export function addDiscoveryChallenge(response: Response, metadataUrl: string): 
   );
   return updated;
 }
+
+export function tokenChallenge(scheme: "Bearer" | "DPoP", metadata: string, error?: string): Response {
+  const resource = `resource_metadata="${metadata}"`;
+  const reason = error ? `, error="${error}"` : "";
+  const bearer = `Bearer ${resource}${scheme === "Bearer" ? reason : ""}`;
+  const dpop = `DPoP ${resource}, algs="ES256 RS256"${scheme === "DPoP" ? reason : ""}`;
+  return new Response(null, {
+    status: 401,
+    headers: { "www-authenticate": `${bearer}, ${dpop}`, "cache-control": "no-store" },
+  });
+}

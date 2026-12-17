@@ -102,3 +102,5 @@ Use the `x-descope-agent` headers for logging, not for authorization.
 [Integrating with middleware you already have](docs/integrating.md#backend) works this through
 in code: reading `sub`, `azp` and `scope`, refusing a missing scope with a `403` that
 names it, and keeping `error_description` safe to put in a header.
+
+The Cloudflare worker can also [require access tokens on configured API paths](cloudflare/README.md#require-access-tokens-on-api-paths), including DPoP proofs for bound tokens.

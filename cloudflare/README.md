@@ -142,3 +142,18 @@ To run it locally, point it at a site. Without `UPSTREAM_ORIGIN` it returns a `5
 ```sh
 npx wrangler dev --var UPSTREAM_ORIGIN:http://localhost:3000
 ```
+
+### Require access tokens on API paths
+
+Set `CHECK_ACCESS_TOKENS = "true"` to require an Authorization header on every
+request matching `API_PATHS` (default `/api/*`), including in monitor mode.
+Leave public endpoints outside those patterns. The check defaults to off.
+Set `DESCOPE_JWKS_URL` to the HTTPS `jwks_uri` in your Descope project's
+discovery document. The worker checks the token signature (ES256 or RS256),
+`DESCOPE_ISSUER`, `RESOURCE_URL` as audience, and expiry before forwarding.
+Your API still enforces scopes and permissions.
+
+For a DPoP-bound token the client must use the DPoP authorization scheme and
+send a DPoP proof signed by the bound key. Proofs bind the method, public URL
+without query or fragment, and access token. The worker accepts proofs within
+60 seconds of its clock. It does not store proof IDs across requests.
