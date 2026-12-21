@@ -37,7 +37,7 @@ function check(authorization: string, proof?: string) {
 
 test("Bearer verifies the issuer key, issuer, resource, and expiry", async () => {
   assert.equal(await check("Bearer " + jwt(issuerHeader, claims)), null);
-  for (const change of [{ iss: target }, { aud: target }, { exp: now }, { exp: undefined }]) {
+  for (const change of [{ iss: target }, { aud: target }, { exp: now }, { exp: undefined }, { nbf: now + 60 }]) {
     assert.equal((await check("Bearer " + jwt(issuerHeader, { ...claims, ...change })))?.status, 401);
   }
   assert.equal((await check("Bearer " + jwt({ ...issuerHeader, kid: "other" }, claims)))?.status, 401);
@@ -58,6 +58,6 @@ test("bound tokens require a fresh signed proof for the key, token, method and p
   for (const change of [{ htu: target + "/2" }, { htm: "POST" }, { ath: "" }, { iat: now - 90 }, { jti: "" }]) {
     const response = await check("DPoP " + token, jwt(proofHeader, { ...proof, ...change }, client.privateKey));
     assert.equal(response?.status, 401);
-    assert.match(response.headers.get("www-authenticate")!, /DPoP .*invalid_dpop_proof/);
+    assert.match(response.headers.get("www-authenticate")!, /^DPoP .*invalid_dpop_proof/);
   }
 });

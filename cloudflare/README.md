@@ -156,4 +156,7 @@ Your API still enforces scopes and permissions.
 For a DPoP-bound token the client must use the DPoP authorization scheme and
 send a DPoP proof signed by the bound key. Proofs bind the method, public URL
 without query or fragment, and access token. The worker accepts proofs within
-60 seconds of its clock. It does not store proof IDs across requests.
+60 seconds of its clock. The worker is stateless and does not store proof IDs, so a
+captured proof can be replayed until its window ends. Have your API track `jti` if that matters.
+The path check also matches decoded, lowercased and double-slash spellings, so `/%61pi/x` is guarded.
+The worker caches the JWKS for 5 minutes, so a rotated signing key is accepted after that. A failed JWKS fetch returns `503`, and a missing or non-HTTPS `DESCOPE_JWKS_URL` returns `503` for every request.

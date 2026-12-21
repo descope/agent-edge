@@ -111,7 +111,7 @@ test("key directory redirects are not followed", async () => {
 test("token checks guard configured paths before forwarding and default to off", async () => {
   const seen = captureOrigin();
   const request = (path: string) => new Request("https://example.com" + path);
-  const enabled = { ...env, CHECK_ACCESS_TOKENS: "true" };
+  const enabled = { ...env, CHECK_ACCESS_TOKENS: "true", DESCOPE_JWKS_URL: "https://api.descope.com/keys" };
   const denied = await worker.fetch(request("/api/orders") as never, enabled, ctx);
   assert.equal(denied.status, 401);
   const challenge = denied.headers.get("www-authenticate")!;
@@ -122,4 +122,33 @@ test("token checks guard configured paths before forwarding and default to off",
   await worker.fetch(request("/api/orders") as never, env, ctx);
   await worker.fetch(request("/about") as never, enabled, ctx);
   assert.deepEqual(seen.map(req => new URL(req.url).pathname), ["/api/orders", "/about"]);
+});
+
+test("token checks cover encoded, cased and bare spellings of a guarded path", async () => {
+  const seen = captureOrigin();
+  const enabled = { ...env, CHECK_ACCESS_TOKENS: "true", DESCOPE_JWKS_URL: "https://api.descope.com/keys" };
+  for (const path of ["/%61pi/orders", "/API/orders", "//api/orders", "/api", "/api%2Forders", "/%E0%A4%A"]) {
+    const response = await worker.fetch(new Request("https://example.com" + path) as never, enabled, ctx);
+    assert.equal(response.status, 401, path);
+  }
+  assert.equal(seen.length, 0);
+  const apiary = await worker.fetch(new Request("https://example.com/apiary") as never, enabled, ctx);
+  assert.equal(apiary.status, 200);
+});
+
+test("token checks fail closed when the key directory is unreachable or unconfigured", async () => {
+  fakeCache();
+  const seen = captureOrigin();
+  const enabled = { ...env, CHECK_ACCESS_TOKENS: "true" };
+  const missing = await worker.fetch(new Request("https://example.com/api/orders") as never, enabled, ctx);
+  assert.equal(missing.status, 503);
+  const http = { ...enabled, DESCOPE_JWKS_URL: "http://api.descope.com/keys" };
+  assert.equal((await worker.fetch(new Request("https://example.com/about") as never, http, ctx)).status, 503);
+  const down = { ...enabled, DESCOPE_JWKS_URL: "https://api.descope.com/keys" };
+  globalThis.fetch = (async () => new Response(null, { status: 500 })) as typeof fetch;
+  const header = Buffer.from(JSON.stringify({ alg: "RS256", kid: "k" })).toString("base64url");
+  const token = `${header}.${header}.${header}`;
+  const request = new Request("https://example.com/api/orders", { headers: { authorization: "Bearer " + token } });
+  assert.equal((await worker.fetch(request as never, down, ctx)).status, 503);
+  assert.equal(seen.length, 0);
 });

@@ -1,6 +1,6 @@
 import { detectAgent, type AgentResult } from "./agentDetection";
 import { loadConfig, pathMatches, type Config, type Env } from "./config";
-import { checkAccessToken } from "./token";
+import { checkAccessToken, guardsPath } from "./token";
 import { addDiscoveryChallenge } from "./challenge";
 import { agentsPage, isResourceMetadataPath, metadataUrl, POPPY_PATH, poppyCanonicalRedirect, poppyDocument, protectedResourceMetadata, versionedPoppyPath } from "./discovery";
 import { signAgentHint } from "./hint";
@@ -59,8 +59,8 @@ export default {
       }
     }
 
-    if (config.checkAccessTokens && pathMatches(url.pathname, config.apiPaths)) {
-      const rejection = await checkAccessToken(request, config, cachedJsonFetcher(ctx));
+    if (config.checkAccessTokens && guardsPath(url.pathname, config.apiPaths)) {
+      const rejection = await checkAccessToken(request, config, cachedJsonFetcher(ctx, 300));
       if (rejection) return rejection;
     }
 

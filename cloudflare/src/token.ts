@@ -1,6 +1,6 @@
 import type { JsonFetcher } from "./agentDetection";
 import { tokenChallenge } from "./challenge";
-import type { Config } from "./config";
+import { pathMatches, type Config } from "./config";
 import { metadataUrl } from "./discovery";
 
 const encoder = new TextEncoder();
@@ -68,6 +68,19 @@ async function checkProof(request: Request, token: string, thumbprint: unknown, 
   requireValid(typeof iat === "number" && Math.abs(now - iat) <= 60);
 }
 
+/** Matches the decoded, lowercased path too, so encoded or odd spellings reach the check. */
+export function guardsPath(pathname: string, patterns: string[]) {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    return true;
+  }
+  const path = decoded.replace(/\/+/g, "/").toLowerCase();
+  const lowered = patterns.map(pattern => pattern.toLowerCase());
+  return pathMatches(pathname, patterns) || pathMatches(path, lowered) || pathMatches(path + "/", lowered);
+}
+
 export async function checkAccessToken(request: Request, config: Config, fetchJson: JsonFetcher) {
   const metadata = metadataUrl(config);
   const auth = request.headers.get("authorization");
@@ -80,7 +93,14 @@ export async function checkAccessToken(request: Request, config: Config, fetchJs
     const kid = token.header.kid;
     requireValid(typeof kid === "string" && kid.length > 0);
     requireValid(config.jwksUrl && new URL(config.jwksUrl).protocol === "https:");
-    const { keys } = object(await fetchJson(config.jwksUrl));
+    let directory: unknown;
+    try {
+      directory = await fetchJson(config.jwksUrl);
+    } catch (error) {
+      console.error(JSON.stringify({ event: "jwks_fetch_error", error: String(error) }));
+      return new Response(null, { status: 503, headers: { "cache-control": "no-store" } });
+    }
+    const { keys } = object(directory);
     requireValid(Array.isArray(keys));
     const key = keys.find(key => key?.kid === kid);
     requireValid(key);

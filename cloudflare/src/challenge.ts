@@ -28,11 +28,8 @@ export function addDiscoveryChallenge(response: Response, metadataUrl: string): 
 
 export function tokenChallenge(scheme: "Bearer" | "DPoP", metadata: string, error?: string): Response {
   const resource = `resource_metadata="${metadata}"`;
-  const reason = error ? `, error="${error}"` : "";
-  const bearer = `Bearer ${resource}${scheme === "Bearer" ? reason : ""}`;
-  const dpop = `DPoP ${resource}, algs="ES256 RS256"${scheme === "DPoP" ? reason : ""}`;
-  return new Response(null, {
-    status: 401,
-    headers: { "www-authenticate": `${bearer}, ${dpop}`, "cache-control": "no-store" },
-  });
+  const bearer = `Bearer ${resource}${error && scheme === "Bearer" ? `, error="${error}"` : ""}`;
+  const dpop = `DPoP ${resource}, algs="ES256 RS256"${error && scheme === "DPoP" ? `, error="${error}"` : ""}`;
+  const challenge = !error ? `${bearer}, ${dpop}` : scheme === "DPoP" ? dpop : bearer;
+  return new Response(null, { status: 401, headers: { "www-authenticate": challenge, "cache-control": "no-store" } });
 }

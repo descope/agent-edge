@@ -256,10 +256,17 @@ function requiredUrl(name: keyof Env, value: string | undefined): string {
   return url;
 }
 
+function checkedJwksUrl(env: Env): string | undefined {
+  if (env.CHECK_ACCESS_TOKENS !== "true") return env.DESCOPE_JWKS_URL;
+  const url = requiredUrl("DESCOPE_JWKS_URL", env.DESCOPE_JWKS_URL);
+  if (!url.startsWith("https:")) throw new Error("Invalid configuration: DESCOPE_JWKS_URL must be an https URL");
+  return url;
+}
+
 export function loadConfig(env: Env): Config {
   return {
     checkAccessTokens: env.CHECK_ACCESS_TOKENS === "true",
-    jwksUrl: env.DESCOPE_JWKS_URL,
+    jwksUrl: checkedJwksUrl(env),
     mode: env.MODE === "route" ? "route" : "monitor",
     siteName: env.SITE_NAME ?? "This site",
     issuer: requiredUrl("DESCOPE_ISSUER", env.DESCOPE_ISSUER),
