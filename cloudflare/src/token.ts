@@ -68,7 +68,6 @@ async function checkProof(request: Request, token: string, thumbprint: unknown, 
   requireValid(typeof iat === "number" && Math.abs(now - iat) <= 60);
 }
 
-/** Matches the decoded, lowercased path too, so encoded or odd spellings reach the check. */
 export function guardsPath(pathname: string, patterns: string[]) {
   let decoded: string;
   try {
