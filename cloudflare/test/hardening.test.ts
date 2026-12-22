@@ -128,7 +128,7 @@ test("token checks cover encoded, cased and bare spellings of a guarded path", a
   const seen = captureOrigin();
   const enabled = { ...env, CHECK_ACCESS_TOKENS: "true", DESCOPE_JWKS_URL: "https://api.descope.com/keys" };
   for (const path of ["/%61pi/orders", "/API/orders", "//api/orders", "/api", "/api%2Forders", "/%E0%A4%A",
-    "/api;v=1/orders", "/public/..;/api/orders", "/public%2F..%2Fapi/orders", "/api%5Corders"]) {
+    "/api;v=1/orders", "/public/..;/api/orders", "/public%2F..%2Fapi/orders", "/api%5Corders", "/;a%2Fb/api/orders", "/;a%5Cb/api/orders"]) {
     const response = await worker.fetch(new Request("https://example.com" + path) as never, enabled, ctx);
     assert.equal(response.status, 401, path);
   }

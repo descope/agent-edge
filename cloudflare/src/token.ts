@@ -69,6 +69,13 @@ async function checkProof(request: Request, token: string, thumbprint: unknown, 
 }
 
 export function guardsPath(pathname: string, patterns: string[]) {
+  const lowered = patterns.map(pattern => pattern.toLowerCase());
+  // Origins differ on whether they drop `;params` before or after decoding, so check both.
+  return pathMatches(pathname, patterns) ||
+    [pathname, pathname.replace(/;[^/]*/g, "")].some(spelling => reaches(spelling, lowered));
+}
+
+function reaches(pathname: string, lowered: string[]) {
   let decoded: string;
   try {
     decoded = decodeURIComponent(pathname);
@@ -79,8 +86,7 @@ export function guardsPath(pathname: string, patterns: string[]) {
   const path = decoded.replace(/\\/g, "/").replace(/;[^/]*/g, "").replace(/\/+/g, "/")
     .replace(/(.)\/$/, "$1").toLowerCase();
   if (/\/\.\.?(\/|$)/.test(path)) return true;
-  const lowered = patterns.map(pattern => pattern.toLowerCase());
-  return pathMatches(pathname, patterns) || pathMatches(path, lowered) || pathMatches(path + "/", lowered);
+  return pathMatches(path, lowered) || pathMatches(path + "/", lowered);
 }
 
 export async function checkAccessToken(request: Request, config: Config, fetchJson: JsonFetcher) {
