@@ -59,7 +59,8 @@ export default {
       }
     }
 
-    if (config.checkAccessTokens && guardsPath(url.pathname, config.apiPaths)) {
+    const preflight = request.method === "OPTIONS" && request.headers.has("access-control-request-method");
+    if (config.checkAccessTokens && !preflight && guardsPath(url.pathname, config.apiPaths)) {
       const rejection = await checkAccessToken(request, config, cachedJsonFetcher(ctx, 300));
       if (rejection) return rejection;
     }

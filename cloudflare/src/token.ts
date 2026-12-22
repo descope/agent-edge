@@ -75,7 +75,10 @@ export function guardsPath(pathname: string, patterns: string[]) {
   } catch {
     return true;
   }
-  const path = decoded.replace(/\/+/g, "/").toLowerCase();
+  // Some origins read `\` as `/` and drop `;params`, as Tomcat and Spring do.
+  const path = decoded.replace(/\\/g, "/").replace(/;[^/]*/g, "").replace(/\/+/g, "/")
+    .replace(/(.)\/$/, "$1").toLowerCase();
+  if (/\/\.\.?(\/|$)/.test(path)) return true;
   const lowered = patterns.map(pattern => pattern.toLowerCase());
   return pathMatches(pathname, patterns) || pathMatches(path, lowered) || pathMatches(path + "/", lowered);
 }
