@@ -1,5 +1,6 @@
 import { detectAgent, type AgentResult } from "./agentDetection";
 import { loadConfig, pathMatches, type Config, type Env } from "./config";
+import { checkAccessToken, guardsPath } from "./token";
 import { addDiscoveryChallenge } from "./challenge";
 import { agentsPage, isResourceMetadataPath, metadataUrl, POPPY_PATH, poppyCanonicalRedirect, poppyDocument, protectedResourceMetadata, versionedPoppyPath } from "./discovery";
 import { signAgentHint } from "./hint";
@@ -31,6 +32,7 @@ export default {
     } catch (error) {
       // Fail open: a configuration mistake should never take the site down.
       console.error(JSON.stringify({ event: "config_error", error: String(error) }));
+      if (env.CHECK_ACCESS_TOKENS === "true") return new Response(null, { status: 503 });
       return fetch(withoutAgentHeaders(request));
     }
 
@@ -55,6 +57,12 @@ export default {
       if (older !== undefined) {
         return poppyCanonicalRedirect(config, url) ?? poppyDocument(config, url, older);
       }
+    }
+
+    const preflight = request.method === "OPTIONS" && request.headers.has("access-control-request-method");
+    if (config.checkAccessTokens && !preflight && guardsPath(url.pathname, config.apiPaths)) {
+      const rejection = await checkAccessToken(request, config, cachedJsonFetcher(ctx, 300));
+      if (rejection) return rejection;
     }
 
     let agent: AgentResult;

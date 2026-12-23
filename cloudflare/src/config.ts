@@ -1,5 +1,7 @@
 export interface Env {
   MODE?: string;
+  CHECK_ACCESS_TOKENS?: string;
+  DESCOPE_JWKS_URL?: string;
   SITE_NAME?: string;
   DESCOPE_ISSUER: string;
   /** The agent front door. Optional. */
@@ -65,6 +67,8 @@ export interface PoppyApi {
 
 export interface Config {
   mode: Mode;
+  checkAccessTokens: boolean;
+  jwksUrl?: string;
   siteName: string;
   issuer: string;
   frontDoorUrl?: string;
@@ -252,8 +256,17 @@ function requiredUrl(name: keyof Env, value: string | undefined): string {
   return url;
 }
 
+function checkedJwksUrl(env: Env): string | undefined {
+  if (env.CHECK_ACCESS_TOKENS !== "true") return env.DESCOPE_JWKS_URL;
+  const url = requiredUrl("DESCOPE_JWKS_URL", env.DESCOPE_JWKS_URL);
+  if (!url.startsWith("https:")) throw new Error("Invalid configuration: DESCOPE_JWKS_URL must be an https URL");
+  return url;
+}
+
 export function loadConfig(env: Env): Config {
   return {
+    checkAccessTokens: env.CHECK_ACCESS_TOKENS === "true",
+    jwksUrl: checkedJwksUrl(env),
     mode: env.MODE === "route" ? "route" : "monitor",
     siteName: env.SITE_NAME ?? "This site",
     issuer: requiredUrl("DESCOPE_ISSUER", env.DESCOPE_ISSUER),
