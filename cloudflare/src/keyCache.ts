@@ -2,14 +2,26 @@ import type { JsonFetcher } from "./agentDetection";
 
 const MAX_DIRECTORY_BYTES = 64_000;
 
+/**
+ * How long a refresh of one URL holds off the next (seconds).
+ *
+ * A refresh is asked for when a token names a key the cached set doesn't have, which is
+ * what a rotation looks like from here. But anyone can mint a token naming a made-up key,
+ * so without this a stream of forged tokens would mean a fetch per request. One rotation
+ * costs one fetch; a flood costs one fetch too, and is answered from the cached set.
+ */
+const REFRESH_COOLDOWN_SECONDS = 60;
+
 /** Fetches agent key directories and caches them at the edge. */
 export function cachedJsonFetcher(ctx: ExecutionContext, ttlSeconds = 3600): JsonFetcher {
-  return async (url: string) => {
+  return async (url: string, options?: { refresh?: boolean }) => {
     const cache = caches.default;
     const cacheKey = new Request(url, { method: "GET" });
 
-    const cached = await cache.match(cacheKey);
-    if (cached) return JSON.parse(await cached.text());
+    if (!(options?.refresh && (await claimRefresh(cache, ctx, url)))) {
+      const cached = await cache.match(cacheKey);
+      if (cached) return JSON.parse(await cached.text());
+    }
 
     // The URL comes from the request, so don't follow redirects past the https check.
     const upstream = await fetch(url, {
@@ -28,6 +40,23 @@ export function cachedJsonFetcher(ctx: ExecutionContext, ttlSeconds = 3600): Jso
     ctx.waitUntil(cache.put(cacheKey, toCache));
     return parsed;
   };
+}
+
+/**
+ * True when this refresh may go to the network. The claim is a cache entry of its own, so
+ * it is shared by every request in the colo and needs no state in the isolate, which lives
+ * only as long as the requests that happen to land on it.
+ */
+async function claimRefresh(cache: Cache, ctx: ExecutionContext, url: string): Promise<boolean> {
+  const marker = new Request(`https://refresh-cooldown.invalid/${encodeURIComponent(url)}`, { method: "GET" });
+  if (await cache.match(marker)) return false;
+  ctx.waitUntil(
+    cache.put(
+      marker,
+      new Response("", { headers: { "cache-control": `public, max-age=${REFRESH_COOLDOWN_SECONDS}` } }),
+    ),
+  );
+  return true;
 }
 
 /** Reads a response body as text, stopping as soon as it passes maxBytes. */
