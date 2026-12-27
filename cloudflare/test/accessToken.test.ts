@@ -559,3 +559,9 @@ test("added parameters stay on the Bearer challenge when another follows it", ()
     `Basic realm="x", Bearer resource_metadata="${url}", Negotiate`,
   );
 });
+
+test("a DPoP challenge with no Bearer beside it gets the scope itself", () => {
+  const header = 'DPoP resource_metadata="m", algs="ES256"';
+  assert.equal(withScope(header, ["r"]), `${header}, scope="r"`);
+  assert.equal(withScope('DPoP algs="ES256", Basic realm="x"', ["r"]), 'DPoP algs="ES256", scope="r", Basic realm="x"');
+});

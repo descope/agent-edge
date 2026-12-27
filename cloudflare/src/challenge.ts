@@ -11,21 +11,28 @@ export function withResourceMetadata(existing: string | null, metadataUrl: strin
   const param = `resource_metadata="${metadataUrl}"`;
   if (!existing || existing.trim() === "") return `Bearer ${param}`;
   if (/resource_metadata\s*=/i.test(existing)) return existing;
-  return addToBearer(existing.trim(), param);
+  return addToChallenge(existing.trim(), param);
 }
 
-/** Adds an auth-param to the Bearer challenge, which is not always the last one in the header. */
-function addToBearer(header: string, param: string): string {
-  // Blank out quoted values, keeping their length, so nothing inside one reads as a challenge.
-  const bare = header.replace(/"(?:[^"\\]|\\.)*"/g, (quoted) => "_".repeat(quoted.length));
-  const bearer = /(?:^|,)\s*Bearer(?![^\s,]|\s*=)/i.exec(bare);
-  if (!bearer) return `${header}, Bearer ${param}`;
-  const after = bearer.index + bearer[0].length;
+const BEARER = /(?:^|,)\s*Bearer(?![^\s,]|\s*=)/i;
+const DPOP = /(?:^|,)\s*DPoP(?![^\s,]|\s*=)/i;
+
+/** Blanks quoted values, keeping their length, so nothing inside one reads as a challenge. */
+function unquoted(header: string): string {
+  return header.replace(/"(?:[^"\\]|\\.)*"/g, (quoted) => "_".repeat(quoted.length));
+}
+
+/** Adds an auth-param to one challenge, which is not always the last one in the header. */
+function addToChallenge(header: string, param: string, scheme = BEARER): string {
+  const bare = unquoted(header);
+  const found = scheme.exec(bare);
+  if (!found) return `${header}, Bearer ${param}`;
+  const after = found.index + found[0].length;
   // The next challenge starts with a comma and a token that no `=` follows.
   const next = /,\s*[!#$%&'*+.^`|~\w-]+(?![!#$%&'*+.^`|~\w-]|\s*=)/.exec(bare.slice(after));
   const end = next ? after + next.index : header.length;
   const challenge = header.slice(0, end).trimEnd();
-  return challenge + (/Bearer$/i.test(challenge) ? " " : ", ") + param + header.slice(end);
+  return challenge + (challenge.length === after ? " " : ", ") + param + header.slice(end);
 }
 
 /**
@@ -47,9 +54,10 @@ export function withScope(existing: string, scopes: string[]): string {
   // Only a real auth-param counts. `scope=` inside a quoted value is prose — an origin that
   // writes error_description="needs scope=orders:write" has named no scope the agent can
   // parse, and leaving the challenge alone there is exactly the case this function is for.
-  const bare = existing.replace(/"(?:[^"\\]|\\.)*"/g, '""');
+  const bare = unquoted(existing);
   if (/[,\s]scope\s*=/i.test(bare) || /^\s*\w+\s+scope\s*=/i.test(bare)) return existing;
-  return addToBearer(existing.trim(), `scope="${scopes.join(" ").replace(/["\\]/g, "")}"`);
+  const scheme = !BEARER.test(bare) && DPOP.test(bare) ? DPOP : BEARER;
+  return addToChallenge(existing.trim(), `scope="${scopes.join(" ").replace(/["\\]/g, "")}"`, scheme);
 }
 
 /**
