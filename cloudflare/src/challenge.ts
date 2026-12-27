@@ -11,9 +11,21 @@ export function withResourceMetadata(existing: string | null, metadataUrl: strin
   const param = `resource_metadata="${metadataUrl}"`;
   if (!existing || existing.trim() === "") return `Bearer ${param}`;
   if (/resource_metadata\s*=/i.test(existing)) return existing;
-  if (/^\s*Bearer\s*$/i.test(existing)) return `Bearer ${param}`;
-  if (/^\s*Bearer\s+/i.test(existing)) return `${existing.trim()}, ${param}`;
-  return `${existing.trim()}, Bearer ${param}`;
+  return addToBearer(existing.trim(), param);
+}
+
+/** Adds an auth-param to the Bearer challenge, which is not always the last one in the header. */
+function addToBearer(header: string, param: string): string {
+  // Blank out quoted values, keeping their length, so nothing inside one reads as a challenge.
+  const bare = header.replace(/"(?:[^"\\]|\\.)*"/g, (quoted) => "_".repeat(quoted.length));
+  const bearer = /(?:^|,)\s*Bearer(?![^\s,])/i.exec(bare);
+  if (!bearer) return `${header}, Bearer ${param}`;
+  const after = bearer.index + bearer[0].length;
+  // The next challenge starts with a comma and a token that no `=` follows.
+  const next = /,\s*[!#$%&'*+.^`|~\w-]+(?![!#$%&'*+.^`|~\w-]|\s*=)/.exec(bare.slice(after));
+  const end = next ? after + next.index : header.length;
+  const challenge = header.slice(0, end).trimEnd();
+  return challenge + (/Bearer$/i.test(challenge) ? " " : ", ") + param + header.slice(end);
 }
 
 /**
@@ -37,7 +49,7 @@ export function withScope(existing: string, scopes: string[]): string {
   // parse, and leaving the challenge alone there is exactly the case this function is for.
   const bare = existing.replace(/"(?:[^"\\]|\\.)*"/g, '""');
   if (/[,\s]scope\s*=/i.test(bare) || /^\s*\w+\s+scope\s*=/i.test(bare)) return existing;
-  return `${existing.trim()}, scope="${scopes.join(" ").replace(/["\\]/g, "")}"`;
+  return addToBearer(existing.trim(), `scope="${scopes.join(" ").replace(/["\\]/g, "")}"`);
 }
 
 /**

@@ -23,7 +23,7 @@ if (result.status === "signed-out") return tokenChallenge(options); // or serve 
 | Result | Meaning |
 | --- | --- |
 | `verified` | Signature, `iss`, `aud`, expiry, `token_type: access_token` and, for a bound token, the DPoP proof all check out. |
-| `signed-out` | No `Authorization` header, or one credential of another scheme such as `Basic`. A bare token, more than one credential, or a Bearer or DPoP value that does not parse is `refused`. |
+| `signed-out` | No `Authorization` header, or one well-formed (RFC 9110) credential of another scheme, such as `Basic`. Forms outside that syntax, such as AWS signatures or `id:secret` keys, are `refused`. A bare token, more than one credential, or a Bearer or DPoP value that does not parse is `refused`. |
 | `refused` | Send `response`: `401` for a bad token or proof, `503` when the issuer's keys cannot be read. |
 
 Only OAuth access tokens are accepted: ID tokens, refresh tokens, session tokens and access key tokens are refused.

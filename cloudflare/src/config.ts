@@ -295,10 +295,19 @@ export function pathMatches(path: string, patterns: string[]): boolean {
 
 /** `pathMatches` for a path that needs a check: also matches the spellings an origin may accept. */
 export function guardsPath(pathname: string, patterns: string[]) {
-  const lowered = patterns.map(pattern => pattern.toLowerCase());
+  const lowered = patterns.map(pattern => decoded(pattern).toLowerCase());
   // Origins differ on whether they drop `;params` before or after decoding, so check both.
   return pathMatches(pathname, patterns) ||
     [pathname, pathname.replace(/;[^/]*/g, "")].some(spelling => reaches(spelling, lowered));
+}
+
+/** A pattern may be written percent-encoded; one that does not decode is compared as written. */
+function decoded(pattern: string) {
+  try {
+    return decodeURIComponent(pattern);
+  } catch {
+    return pattern;
+  }
 }
 
 function reaches(pathname: string, lowered: string[]) {

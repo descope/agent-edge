@@ -1,3 +1,4 @@
+import { guardsPath } from "../src/config";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { cachedJsonFetcher } from "../src/keyCache";
@@ -216,4 +217,11 @@ test("a longer-lived fetch of a URL does not serve a shorter-lived one", async (
   await cachedJsonFetcher(ctx)(url);
   await cachedJsonFetcher(ctx, 300)(url);
   assert.equal(fetches, 2);
+});
+
+test("a percent-encoded path pattern guards every spelling of the path", () => {
+  for (const path of ["/caf%c3%a9/orders", "/caf%C3%A9/orders", "/CAF%C3%89/orders"]) {
+    assert.equal(guardsPath(path, ["/caf%C3%A9/*"]), true, path);
+  }
+  assert.equal(guardsPath("/other", ["/caf%C3%A9/*", "/%zz"]), false);
 });

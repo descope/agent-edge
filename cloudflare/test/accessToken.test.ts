@@ -486,9 +486,10 @@ test("each DPoP proof claim is required", async () => {
   const token = await accessToken({ cnf: { jkt: await thumbprint(dpopKey.publicJwk) } });
   const status = async (proof: string) =>
     (await validateAccessToken(request({ authorization: `DPoP ${token}`, dpop: proof }), config, fetcher(), NOW)).status;
-  const [, body, signature] = (await dpopProof(token)).split(".");
-  const wrongType = `${segment({ alg: "ES256", typ: "jwt", jwk: dpopKey.publicJwk })}.${body}.${signature}`;
-  assert.equal(await status(wrongType), "invalid", "typ");
+  const [, body] = (await dpopProof(token)).split(".");
+  const wrongType = `${segment({ alg: "ES256", typ: "jwt", jwk: dpopKey.publicJwk })}.${body}`;
+  const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, dpopKey.privateKey, encoder.encode(wrongType));
+  assert.equal(await status(`${wrongType}.${b64url(new Uint8Array(signature))}`), "invalid", "typ");
   const bad: Record<string, unknown>[] = [
     { htu: "https://other.example/api/orders" },
     { htm: "POST" },
@@ -545,4 +546,16 @@ test("only an access token is accepted", async () => {
   assert.equal(await status("id_token"), "invalid", "ID token");
   assert.equal(await status("refresh_token"), "invalid", "refresh token");
   assert.equal(await status(undefined), "invalid", "ID token with its token_type left out");
+});
+
+test("added parameters stay on the Bearer challenge when another follows it", () => {
+  const url = "https://example.com/m";
+  assert.equal(
+    withScope(withResourceMetadata('Bearer error="a, Basic b", Basic realm="x"', url), ["r"]),
+    `Bearer error="a, Basic b", resource_metadata="${url}", scope="r", Basic realm="x"`,
+  );
+  assert.equal(
+    withResourceMetadata('Basic realm="x", Bearer, Negotiate', url),
+    `Basic realm="x", Bearer resource_metadata="${url}", Negotiate`,
+  );
 });
