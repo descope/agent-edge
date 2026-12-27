@@ -18,7 +18,7 @@ export function withResourceMetadata(existing: string | null, metadataUrl: strin
 function addToBearer(header: string, param: string): string {
   // Blank out quoted values, keeping their length, so nothing inside one reads as a challenge.
   const bare = header.replace(/"(?:[^"\\]|\\.)*"/g, (quoted) => "_".repeat(quoted.length));
-  const bearer = /(?:^|,)\s*Bearer(?![^\s,])/i.exec(bare);
+  const bearer = /(?:^|,)\s*Bearer(?![^\s,]|\s*=)/i.exec(bare);
   if (!bearer) return `${header}, Bearer ${param}`;
   const after = bearer.index + bearer[0].length;
   // The next challenge starts with a comma and a token that no `=` follows.
