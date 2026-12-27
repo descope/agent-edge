@@ -1,0 +1,26 @@
+{
+  "name": "@descope/poppy-edge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Company side of the Personal Agent Protocol (Poppy), on Web Standards: access token and DPoP checks.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc",
+    "prepack": "npm run build",
+    "test": "npm run build && node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.0"
+  }
+}

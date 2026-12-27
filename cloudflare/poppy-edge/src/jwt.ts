@@ -1,10 +1,5 @@
 /**
- * The JWT handling the worker needs, over WebCrypto only.
- *
- * Shared by the Poppy Session header (5.2, 5.3), DPoP proofs (RFC 9449) and access tokens.
- * They are three different JWTs with three different trust models, but the parsing, the
- * signature check and the thumbprint are the same work, and doing it once means a fix
- * reaches all three.
+ * The JWT handling for access tokens and DPoP proofs (RFC 9449), over WebCrypto only.
  */
 
 /**
@@ -32,6 +27,8 @@ const ALGS = {
   RS512: { import: { name: "RSASSA-PKCS1-v1_5", hash: "SHA-512" }, verify: { name: "RSASSA-PKCS1-v1_5" } },
 } as const;
 
+export const ALG_NAMES = Object.keys(ALGS).join(" ");
+
 export function isAlg(value: unknown): value is Alg {
   return typeof value === "string" && value in ALGS;
 }
@@ -47,10 +44,14 @@ export function parseJwt(token: string): ParsedJwt | undefined {
   const parts = token.split(".");
   if (parts.length !== 3) return undefined;
   const [headerPart, claimsPart, signaturePart] = parts;
+  // Unpadded base64url only (RFC 7515 2), so one token has one spelling.
+  if (!parts.every((part) => /^[A-Za-z0-9_-]+$/.test(part))) return undefined;
   try {
     const header = JSON.parse(decodeText(headerPart));
     const claims = JSON.parse(decodeText(claimsPart));
     if (!isRecord(header) || !isRecord(claims)) return undefined;
+    // RFC 7515 4.1.11: a critical extension we do not implement must be refused.
+    if (header.crit !== undefined || header.b64 !== undefined) return undefined;
     return {
       header,
       claims,
@@ -64,9 +65,13 @@ export function parseJwt(token: string): ParsedJwt | undefined {
 
 export async function verifyJwtSignature(jwt: ParsedJwt, jwk: Jwk, alg: Alg): Promise<boolean> {
   const spec = ALGS[alg];
+  // A published key carries public parts only, and its stated limits hold (RFC 7517 4).
+  if (["d", "p", "q", "dp", "dq", "qi", "oth", "k"].some((field) => field in jwk)) return false;
+  if (jwk.use !== undefined && jwk.use !== "sig") return false;
+  if (jwk.alg !== undefined && jwk.alg !== alg) return false;
+  if (Array.isArray(jwk.key_ops) && !jwk.key_ops.includes("verify")) return false;
   try {
-    // `key_ops`, `use` and `alg` on a published JWK can disagree with what we need here;
-    // importing a copy without them avoids a spurious failure on an otherwise valid key.
+    // Checked above; the import is stricter about their exact values than we need.
     const { key_ops, use, alg: _alg, ...material } = jwk;
     const key = await crypto.subtle.importKey(
       "jwk",
@@ -105,12 +110,27 @@ export async function sha256Base64url(value: string): Promise<string> {
 export function presentedToken(request: Request): { scheme: "Bearer" | "DPoP"; token: string } | undefined {
   const header = request.headers.get("authorization");
   if (!header) return undefined;
-  const match = /^(Bearer|DPoP)\s+(.+)$/i.exec(header.trim());
+  const match = /^(Bearer|DPoP) +([A-Za-z0-9._~+\/-]+=*)$/i.exec(header.trim());
   if (!match) return undefined;
   return {
     scheme: /^bearer$/i.test(match[1]) ? "Bearer" : "DPoP",
     token: match[2],
   };
+}
+
+const SCHEME = "[!#$%&'*+.^_`|~0-9A-Za-z-]+";
+const TOKEN68 = "[A-Za-z0-9._~+/-]+=*";
+const PARAM = `${SCHEME}[ \\t]*=[ \\t]*(?:${SCHEME}|"(?:[^"\\\\]|\\\\.)*")`;
+// RFC 9110 11.4: a scheme, then one token68 or a list of name=value parameters.
+const CREDENTIAL = new RegExp(`^(${SCHEME}) +(?:${TOKEN68}|${PARAM}(?:[ \\t]*,[ \\t]*${PARAM})*)$`);
+
+/**
+ * True for exactly one well-formed credential of another scheme, such as Basic. Anything
+ * else may carry a token the origin would read and we did not check.
+ */
+export function isOtherCredential(header: string): boolean {
+  const scheme = CREDENTIAL.exec(header.trim())?.[1];
+  return scheme !== undefined && !/^(Bearer|DPoP)$/i.test(scheme);
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -140,5 +160,5 @@ export function bytesToBase64url(bytes: Uint8Array): string {
 }
 
 export function decodeText(value: string): string {
-  return new TextDecoder().decode(base64urlToBytes(value) as BufferSource);
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(base64urlToBytes(value) as BufferSource);
 }

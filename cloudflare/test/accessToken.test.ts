@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loadConfig, type Env } from "../src/config";
 import type { JsonFetcher } from "../src/agentDetection";
-import { invalidTokenResponse, validateAccessToken } from "../src/accessToken";
+import { invalidTokenResponse, validateAccessToken } from "@descope/poppy-edge";
 import { withResourceMetadata, withScope } from "../src/challenge";
 
 const ISSUER = "https://api.descope.com/v1/apps/P123";
@@ -65,6 +65,7 @@ async function accessToken(
     sub: "U2abc",
     scope: "orders:read",
     client_id: "https://muse.ai/poppy/agent.json",
+    token_type: "access_token",
     exp: NOW + 300,
     iat: NOW,
     ...claims,
@@ -185,7 +186,7 @@ test("an expired token is refused", async () => {
 
 // Metadata that names someone else means this site is pointed at the wrong issuer, or the
 // issuer is serving the wrong document. Either way the token is not what is broken, so it
-// goes to the origin rather than coming back as invalid_token.
+// is reported as unavailable, not as invalid_token.
 test("issuer metadata naming a different issuer is an outage, not a bad token", async () => {
   const result = await validateAccessToken(
     request({ authorization: `Bearer ${await accessToken()}` }),
@@ -321,7 +322,7 @@ test("a proof carrying private key material is refused", async () => {
 
 // An outage is not a bad token. Reporting one as `invalid_token` tells an agent to throw
 // away a token that was fine, so it re-authenticates against the issuer that is already
-// struggling. The origin validates too, so the request goes on to it instead.
+// struggling. The worker answers 503 instead.
 test("an issuer outage is not an invalid token", async () => {
   const result = await validateAccessToken(
     request({ authorization: `Bearer ${await accessToken()}` }),
@@ -442,4 +443,106 @@ test("with no configured scopes the challenge is unchanged", () => {
 test("resource metadata and scope compose", () => {
   const challenge = withScope(withResourceMetadata(null, "https://example.com/.well-known/x"), ["orders:read"]);
   assert.match(challenge, /^Bearer resource_metadata="https:\/\/example\.com\/\.well-known\/x", scope="orders:read"$/);
+});
+
+test("keys, headers and claims are held to what they state", async () => {
+  const good = await accessToken();
+  const refused: [string, string, Record<string, unknown>][] = [
+    ["key for encryption", good, { use: "enc" }],
+    ["key for another alg", good, { alg: "PS256" }],
+    ["key without verify", good, { key_ops: ["encrypt"] }],
+    ["key with private parts", good, { d: "AQAB" }],
+    ["no kid", await accessToken({}, { kid: undefined }), {}],
+    ["nbf not a number", await accessToken({ nbf: "1" }), {}],
+    ["nbf in the future", await accessToken({ nbf: NOW + 60 }), {}],
+    ["no exp", await accessToken({ exp: undefined }), {}],
+    ["exp is now", await accessToken({ exp: NOW }), {}],
+    ["padded signature", `${good}==`, {}],
+  ];
+  for (const [name, token, key] of refused) {
+    const result = await validateAccessToken(
+      request({ authorization: `Bearer ${token}` }),
+      config,
+      fetcher({ keys: [{ ...issuerKey.publicJwk, ...key }] }),
+      NOW,
+    );
+    assert.equal(result.status, "invalid", name);
+  }
+});
+
+test("a bound token needs the DPoP scheme and a proof signed by its key", async () => {
+  const token = await accessToken({ cnf: { jkt: await thumbprint(dpopKey.publicJwk) } });
+  const proof = await dpopProof(token);
+  const [head, body] = proof.split(".");
+  const forged = `${head}.${body}.${(await dpopProof(token, { jti: "proof-2" })).split(".")[2]}`;
+  const status = async (headers: Record<string, string>) =>
+    (await validateAccessToken(request(headers), config, fetcher(), NOW)).status;
+  assert.equal(await status({ authorization: `DPoP ${token}`, dpop: proof }), "valid");
+  assert.equal(await status({ authorization: `Bearer ${token}`, dpop: proof }), "invalid");
+  assert.equal(await status({ authorization: `DPoP ${token}`, dpop: forged }), "invalid");
+});
+
+test("each DPoP proof claim is required", async () => {
+  const token = await accessToken({ cnf: { jkt: await thumbprint(dpopKey.publicJwk) } });
+  const status = async (proof: string) =>
+    (await validateAccessToken(request({ authorization: `DPoP ${token}`, dpop: proof }), config, fetcher(), NOW)).status;
+  const [, body, signature] = (await dpopProof(token)).split(".");
+  const wrongType = `${segment({ alg: "ES256", typ: "jwt", jwk: dpopKey.publicJwk })}.${body}.${signature}`;
+  assert.equal(await status(wrongType), "invalid", "typ");
+  const bad: Record<string, unknown>[] = [
+    { htu: "https://other.example/api/orders" },
+    { htm: "POST" },
+    { iat: undefined },
+    { iat: NOW + 120 },
+    { iat: NOW - 120 },
+    { jti: "" },
+    { ath: undefined },
+    { ath: "x" },
+  ];
+  for (const claims of bad) {
+    assert.equal(await status(await dpopProof(token, claims)), "invalid", JSON.stringify(claims));
+  }
+});
+
+test("an empty key set says nothing about the token", async () => {
+  const result = await validateAccessToken(
+    request({ authorization: `Bearer ${await accessToken()}` }),
+    config,
+    fetcher({ keys: [] }),
+    NOW,
+  );
+  assert.equal(result.status, "unavailable");
+});
+
+test("one credential of another scheme is signed out, anything ambiguous is refused", async () => {
+  const token = await accessToken();
+  const status = async (headers: Headers) =>
+    (await validateAccessToken(new Request(REQUEST_URL, { headers }), config, fetcher(), NOW)).status;
+  const one = (value: string) => new Headers({ authorization: value });
+  for (const value of ["Basic x", "Basic dXNlcjpwYXNz==", 'Digest username="a, b", realm=c']) {
+    assert.equal(await status(one(value)), "none", value);
+  }
+  for (const value of [
+    `Basic x, Bearer ${token}`, token, `Token ${token}, x`, `Digest a=1, Bearer ${token}`,
+    `Bearer ${token}, Basic x`, `Bearer ${token} extra`, "Bearer", "DPoP a b", ", Bearer x",
+  ]) {
+    assert.equal(await status(one(value)), "invalid", value);
+  }
+  const two = one("Basic x");
+  two.append("authorization", `Bearer ${token}`);
+  assert.equal(await status(two), "invalid", "two headers");
+});
+
+test("only an access token is accepted", async () => {
+  const status = async (token_type: unknown) =>
+    (await validateAccessToken(
+      request({ authorization: `Bearer ${await accessToken({ token_type })}` }),
+      config,
+      fetcher(),
+      NOW,
+    )).status;
+  assert.equal(await status("access_token"), "valid");
+  assert.equal(await status("id_token"), "invalid", "ID token");
+  assert.equal(await status("refresh_token"), "invalid", "refresh token");
+  assert.equal(await status(undefined), "invalid", "ID token with its token_type left out");
 });

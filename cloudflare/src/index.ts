@@ -1,11 +1,11 @@
 import { detectAgent, type AgentResult } from "./agentDetection";
-import { loadConfig, pathMatches, type Config, type Env } from "./config";
+import { guardsPath, loadConfig, pathMatches, type Config, type Env } from "./config";
 import { addDiscoveryChallenge } from "./challenge";
 import { agentsPage, isResourceMetadataPath, metadataUrl, POPPY_PATH, poppyCanonicalRedirect, poppyDocument, protectedResourceMetadata, versionedPoppyPath } from "./discovery";
 import { signAgentHint } from "./hint";
 import { cachedJsonFetcher } from "./keyCache";
 import { injectLoginHint } from "./loginHint";
-import { invalidTokenResponse, validateAccessToken, type TokenResult } from "./accessToken";
+import { invalidTokenResponse, validateAccessToken, type TokenResult } from "@descope/poppy-edge";
 
 /** Headers this worker sets for the origin. Incoming copies are always stripped. */
 const AGENT_HEADERS = [
@@ -107,8 +107,8 @@ export default {
     // untouched: an API may well have public operations, and refusing them here would be
     // the worker inventing an authorization rule the origin never asked for.
     let token: TokenResult = { status: "none", reason: "validation off" };
-    if (config.validateAccessTokens && pathMatches(url.pathname, config.apiPaths)) {
-      token = await validateAccessToken(request, config, cachedJsonFetcher(ctx));
+    if (config.validateAccessTokens && guardsPath(url.pathname, config.apiPaths)) {
+      token = await validateAccessToken(request, config, cachedJsonFetcher(ctx, 300));
       if (token.status === "invalid") {
         console.log(JSON.stringify({
           event: "access_token_invalid",
@@ -118,10 +118,7 @@ export default {
         }));
         return invalidTokenResponse(token, metadataUrl(config), config.scopes);
       }
-      // Could not check it, so it says nothing about the token. The request goes to the
-      // origin, which validates it too — the worker only ever added a second opinion here,
-      // and the headers below are left off, so the origin is told no identity this worker
-      // could not stand behind.
+      // Could not check it, so it says nothing about the token: 503, not invalid_token.
       if (token.status === "unavailable") {
         console.error(JSON.stringify({
           event: "access_token_unchecked",
@@ -129,6 +126,7 @@ export default {
           method: request.method,
           path: url.pathname,
         }));
+        return new Response(null, { status: 503, headers: { "cache-control": "no-store" } });
       }
     }
 
@@ -170,7 +168,10 @@ type Action = "pass" | "redirect" | "block";
 /** A copy of the request with any client-supplied agent headers removed. */
 function withoutAgentHeaders(request: Request): Request {
   const headers = new Headers(request.headers);
-  for (const name of AGENT_HEADERS) headers.delete(name);
+  // Some origins read `_` and `-` in a header name as the same character.
+  for (const name of [...headers.keys()]) {
+    if (AGENT_HEADERS.includes(name.replaceAll("_", "-"))) headers.delete(name);
+  }
   headers.set(HOP_HEADER, "1");
   return new Request(request, { headers });
 }

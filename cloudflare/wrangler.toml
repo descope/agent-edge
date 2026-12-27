@@ -98,9 +98,12 @@ RESOURCE_URL = "https://example.com/api"
 # A trailing * matches a prefix.
 LOGIN_PATHS = "/login,/signin,/account/login"
 
-# API paths. 401s from these get a WWW-Authenticate header pointing to the metadata,
+# API paths. 401s and 403s from these get a WWW-Authenticate header pointing to the metadata,
 # which is how MCP and OAuth clients discover Descope on their own.
 API_PATHS = "/api/*"
+
+# Verify access tokens on API_PATHS at the edge, in either MODE. See the README.
+# VALIDATE_ACCESS_TOKENS = "true"
 
 # Add a visible "Using an AI assistant?" box, linking to the front door, to the login pages above.
 INJECT_LOGIN_HINT = "true"

@@ -153,3 +153,67 @@ test("key directory redirects are not followed", async () => {
   await assert.rejects(cachedJsonFetcher(ctx)("https://agent.test/dir"), /302/);
   assert.equal(init?.redirect, "manual");
 });
+
+test("token validation covers the spellings of a guarded path, and answers 503 when keys are unreadable", async () => {
+  fakeCache();
+  const seen = captureOrigin();
+  globalThis.fetch = (async () => new Response(null, { status: 500 })) as typeof fetch;
+  const enabled = { ...env, VALIDATE_ACCESS_TOKENS: "true" };
+  const header = Buffer.from(JSON.stringify({ alg: "RS256", kid: "k" })).toString("base64url");
+  const headers = { authorization: `Bearer ${header}.${header}.${header}` };
+  for (const path of ["/api/orders", "/%61pi/orders", "/API/orders", "//api/orders", "/api", "/public/..;/api/orders"]) {
+    const response = await worker.fetch(new Request("https://example.com" + path, { headers }) as never, enabled, ctx);
+    assert.equal(response.status, 503, path);
+  }
+  assert.equal(seen.length, 0);
+});
+
+test("a failed key refresh stays unavailable for the rest of the cooldown", async () => {
+  statefulCache();
+  const pending: Promise<unknown>[] = [];
+  const waiting = {
+    waitUntil: (p: Promise<unknown>) => { pending.push(p); },
+    passThroughOnException: () => {},
+  } as unknown as ExecutionContext;
+  let status = 200;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ keys: [] }), { status })) as typeof fetch;
+  const fetchJson = cachedJsonFetcher(waiting);
+  const url = "https://issuer.test/jwks.json";
+  await fetchJson(url);
+  await Promise.all(pending);
+  status = 500;
+  await assert.rejects(fetchJson(url, { refresh: true }));
+  await assert.rejects(fetchJson(url, { refresh: true }), /unavailable/);
+});
+
+test("with validation on, a refused token never reaches the origin", async () => {
+  fakeCache();
+  const seen = captureOrigin();
+  const enabled = { ...env, VALIDATE_ACCESS_TOKENS: "true" };
+  const request = new Request("https://example.com/api/orders", { headers: { authorization: "Bearer junk" } });
+  const response = await worker.fetch(request as never, enabled, ctx);
+  assert.equal(response.status, 401);
+  assert.equal(seen.length, 0);
+});
+
+test("client-sent identity headers are dropped, in either spelling", async () => {
+  fakeCache();
+  const seen = captureOrigin();
+  const headers = { "x-descope-agent-subject": "a", "x_descope_agent_scope": "b" };
+  await worker.fetch(new Request("https://example.com/api/orders", { headers }) as never, env, ctx);
+  assert.equal(seen[0].headers.get("x-descope-agent-subject"), null);
+  assert.equal(seen[0].headers.get("x_descope_agent_scope"), null);
+});
+
+test("a longer-lived fetch of a URL does not serve a shorter-lived one", async () => {
+  statefulCache();
+  let fetches = 0;
+  globalThis.fetch = (async () => {
+    fetches += 1;
+    return new Response("{}");
+  }) as typeof fetch;
+  const url = "https://issuer.test/jwks.json";
+  await cachedJsonFetcher(ctx)(url);
+  await cachedJsonFetcher(ctx, 300)(url);
+  assert.equal(fetches, 2);
+});

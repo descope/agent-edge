@@ -292,3 +292,25 @@ export function pathMatches(path: string, patterns: string[]): boolean {
     pattern.endsWith("*") ? path.startsWith(pattern.slice(0, -1)) : path === pattern,
   );
 }
+
+/** `pathMatches` for a path that needs a check: also matches the spellings an origin may accept. */
+export function guardsPath(pathname: string, patterns: string[]) {
+  const lowered = patterns.map(pattern => pattern.toLowerCase());
+  // Origins differ on whether they drop `;params` before or after decoding, so check both.
+  return pathMatches(pathname, patterns) ||
+    [pathname, pathname.replace(/;[^/]*/g, "")].some(spelling => reaches(spelling, lowered));
+}
+
+function reaches(pathname: string, lowered: string[]) {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    return true;
+  }
+  // Some origins read `\` as `/` and drop `;params`, as Tomcat and Spring do.
+  const path = decoded.replace(/\\/g, "/").replace(/;[^/]*/g, "").replace(/\/+/g, "/")
+    .replace(/(.)\/$/, "$1").toLowerCase();
+  if (/\/\.\.?(\/|$)/.test(path)) return true;
+  return pathMatches(path, lowered) || pathMatches(path + "/", lowered);
+}

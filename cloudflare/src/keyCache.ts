@@ -8,17 +8,25 @@ const MAX_DIRECTORY_BYTES = 64_000;
  * A refresh is asked for when a token names a key the cached set doesn't have, which is
  * what a rotation looks like from here. But anyone can mint a token naming a made-up key,
  * so without this a stream of forged tokens would mean a fetch per request. One rotation
- * costs one fetch; a flood costs one fetch too, and is answered from the cached set.
+ * costs one fetch; a flood costs one fetch too. While that fetch is pending or has failed,
+ * another refresh throws.
  */
 const REFRESH_COOLDOWN_SECONDS = 60;
 
-/** Fetches agent key directories and caches them at the edge. */
+/** Fetches agent key directories, issuer metadata and key sets, and caches them at the edge. */
 export function cachedJsonFetcher(ctx: ExecutionContext, ttlSeconds = 3600): JsonFetcher {
   return async (url: string, options?: { refresh?: boolean }) => {
     const cache = caches.default;
-    const cacheKey = new Request(url, { method: "GET" });
+    // One entry per lifetime: a long-lived fetch must not extend how long a short one trusts a URL.
+    const cacheKey = new Request(`https://json-cache.invalid/${ttlSeconds}/${encodeURIComponent(url)}`);
 
-    if (!(options?.refresh && (await claimRefresh(cache, ctx, url)))) {
+    const marker = new Request(`https://refresh-cooldown.invalid/${encodeURIComponent(url)}`, { method: "GET" });
+    const last = options?.refresh ? await cache.match(marker) : undefined;
+    const claimed = options?.refresh === true && !last;
+    if (claimed) await cache.put(marker, cooldown("pending"));
+    // While a refresh is pending or has failed, the cached set can't say a key is unknown.
+    if (last && (await last.text()) !== "ok") throw new Error("key refresh unavailable");
+    if (!claimed) {
       const cached = await cache.match(cacheKey);
       if (cached) return JSON.parse(await cached.text());
     }
@@ -37,26 +45,18 @@ export function cachedJsonFetcher(ctx: ExecutionContext, ttlSeconds = 3600): Jso
     const toCache = new Response(body, {
       headers: { "content-type": "application/json", "cache-control": `public, max-age=${ttlSeconds}` },
     });
-    ctx.waitUntil(cache.put(cacheKey, toCache));
+    const stored = cache.put(cacheKey, toCache);
+    ctx.waitUntil(claimed ? stored.then(() => cache.put(marker, cooldown("ok"))) : stored);
     return parsed;
   };
 }
 
 /**
- * True when this refresh may go to the network. The claim is a cache entry of its own, so
- * it is shared by every request in the colo and needs no state in the isolate, which lives
- * only as long as the requests that happen to land on it.
+ * The claim on a refresh is a cache entry of its own, so it is shared by every request in
+ * the colo and needs no state in the isolate.
  */
-async function claimRefresh(cache: Cache, ctx: ExecutionContext, url: string): Promise<boolean> {
-  const marker = new Request(`https://refresh-cooldown.invalid/${encodeURIComponent(url)}`, { method: "GET" });
-  if (await cache.match(marker)) return false;
-  ctx.waitUntil(
-    cache.put(
-      marker,
-      new Response("", { headers: { "cache-control": `public, max-age=${REFRESH_COOLDOWN_SECONDS}` } }),
-    ),
-  );
-  return true;
+function cooldown(state: "pending" | "ok"): Response {
+  return new Response(state, { headers: { "cache-control": `public, max-age=${REFRESH_COOLDOWN_SECONDS}` } });
 }
 
 /** Reads a response body as text, stopping as soon as it passes maxBytes. */

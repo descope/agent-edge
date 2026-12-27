@@ -1,3 +1,4 @@
+import type { JsonFetcher } from "@descope/poppy-edge";
 import {
   HTTP_MESSAGE_SIGNATURES_DIRECTORY,
   parseSignatureAgentCard,
@@ -20,14 +21,8 @@ export interface AgentResult {
   reason: string;
 }
 
-/**
- * Fetches and parses JSON. Injected so the worker can cache and tests can mock.
- *
- * `refresh` asks for a cached answer to be set aside and the source read again. Only a
- * caller that can tell a stale answer from a current one should pass it, and the fetcher
- * is free to decline — see `cachedJsonFetcher`.
- */
-export type JsonFetcher = (url: string, options?: { refresh?: boolean }) => Promise<unknown>;
+/** Fetches and parses JSON. Injected so the worker can cache and tests can mock. */
+export type { JsonFetcher };
 
 const NO_AGENT: AgentResult = { status: "none", reason: "no agent signals" };
 
