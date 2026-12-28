@@ -565,3 +565,21 @@ test("a DPoP challenge with no Bearer beside it gets the scope itself", () => {
   assert.equal(withScope(header, ["r"]), `${header}, scope="r"`);
   assert.equal(withScope('DPoP algs="ES256", Basic realm="x"', ["r"]), 'DPoP algs="ES256", scope="r", Basic realm="x"');
 });
+
+test("an unclosed quote runs to the end of the header", () => {
+  for (const header of ['Basic realm="a, Bearer x', 'Basic realm="a, Bearer x\\']) {
+    assert.equal(withScope(header, ["r"]), `${header}, Bearer scope="r"`);
+  }
+});
+
+test("reading an unclosed quote takes time in step with its length", () => {
+  const time = (pairs: number) => {
+    const header = `"${'\\"'.repeat(pairs)}`;
+    const start = performance.now();
+    withScope(header, ["r"]);
+    return performance.now() - start;
+  };
+  const small = time(16_000);
+  const large = time(128_000);
+  assert.ok(large < small * 20 + 100, `${small} ms, then ${large} ms for 8 times the length`);
+});

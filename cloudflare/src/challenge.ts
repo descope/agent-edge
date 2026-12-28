@@ -19,7 +19,7 @@ const DPOP = /(?:^|,)\s*DPoP(?![^\s,]|\s*=)/i;
 
 /** Blanks quoted values, keeping their length, so nothing inside one reads as a challenge. */
 function unquoted(header: string): string {
-  return header.replace(/"(?:[^"\\]|\\.)*"/g, (quoted) => "_".repeat(quoted.length));
+  return header.replace(/"(?:[^"\\]|\\.)*(?:"|\\?$)/g, (quoted) => "_".repeat(quoted.length));
 }
 
 /** Adds an auth-param to one challenge, which is not always the last one in the header. */
