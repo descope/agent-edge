@@ -583,3 +583,9 @@ test("reading an unclosed quote takes time in step with its length", () => {
   const large = time(128_000);
   assert.ok(large < small * 20 + 100, `${small} ms, then ${large} ms for 8 times the length`);
 });
+
+test("the token check is on for true however it is written", () => {
+  const on = (value: unknown) => loadConfig({ ...env, VALIDATE_ACCESS_TOKENS: value as string }).validateAccessTokens;
+  for (const value of ["true", true, "True", " TRUE "]) assert.equal(on(value), true, `${value}`);
+  for (const value of [undefined, "", "false", false, "1", "yes"]) assert.equal(on(value), false, `${value}`);
+});

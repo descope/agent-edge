@@ -280,10 +280,19 @@ export function loadConfig(env: Env): Config {
     hintSigningSecret: env.HINT_SIGNING_SECRET || undefined,
     apiPaths: list(env.API_PATHS ?? "/api/*"),
     injectLoginHint: env.INJECT_LOGIN_HINT !== "false",
-    validateAccessTokens: env.VALIDATE_ACCESS_TOKENS === "true",
+    validateAccessTokens: flag("VALIDATE_ACCESS_TOKENS", env.VALIDATE_ACCESS_TOKENS),
     upstreamOrigin: env.UPSTREAM_ORIGIN ? requiredUrl("UPSTREAM_ORIGIN", env.UPSTREAM_ORIGIN) : undefined,
     agentSessionCookie: env.AGENT_SESSION_COOKIE || "DS",
   };
+}
+
+/** True for "true" in any case, or the boolean an unquoted TOML value becomes. Logs what it cannot read. */
+function flag(name: string, value: unknown) {
+  const read = String(value ?? "").trim().toLowerCase();
+  if (!["", "true", "false"].includes(read)) {
+    console.error(JSON.stringify({ event: "config_error", error: `${name} is neither true nor false, so it is off` }));
+  }
+  return read === "true";
 }
 
 /** Matches "/login" exactly, or "/account/*" as a prefix. */
