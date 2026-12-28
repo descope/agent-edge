@@ -23,7 +23,7 @@ MODE = "monitor"
 SITE_NAME = "Example Store"
 
 # Your Descope authorization server (issuer) URL.
-DESCOPE_ISSUER = "https://api.descope.com/YOUR_PROJECT_ID"
+DESCOPE_ISSUER = "https://api.descope.com/v1/apps/YOUR_PROJECT_ID"
 
 # The agent front door (see ../front-door). Without it, everything works except sending agents
 # from login pages to the front door.

@@ -101,7 +101,7 @@ test("agent headers are stripped even when configuration is invalid", async () =
   const request = new Request("https://example.com/orders", {
     headers: { "x-descope-agent": "verified", "x-descope-agent-origin": "https://chatgpt.com" },
   });
-  await worker.fetch(request as never, { ...env, DESCOPE_ISSUER: "https://api.descope.com/YOUR_PROJECT_ID" }, ctx);
+  await worker.fetch(request as never, { ...env, DESCOPE_ISSUER: "https://api.descope.com/v1/apps/YOUR_PROJECT_ID" }, ctx);
   assert.equal(seen.length, 1);
   assert.equal(seen[0].headers.get("x-descope-agent"), null);
   assert.equal(seen[0].headers.get("x-descope-agent-origin"), null);

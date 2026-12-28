@@ -8,7 +8,7 @@ same source. Fastly Compute is untested, and so is the default key cache on Work
 import { tokenChallenge, verifyAccessToken } from "@descope/poppy-edge";
 
 const options = {
-  issuer: "https://api.descope.com/YOUR_PROJECT_ID",
+  issuer: "https://api.descope.com/v1/apps/YOUR_PROJECT_ID",
   resourceUrl: "https://shop.example.com/api",
   resourceMetadataUrl: "https://shop.example.com/.well-known/oauth-protected-resource/api",
   scopes: ["orders:read"],
