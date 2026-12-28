@@ -26,3 +26,6 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run test:e2e
+      - name: Test the poppy-edge package
+        working-directory: cloudflare/poppy-edge
+        run: npm ci --ignore-scripts && npm test
