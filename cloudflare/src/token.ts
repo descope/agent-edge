@@ -1,6 +1,6 @@
 import type { JsonFetcher } from "./agentDetection";
 import { tokenChallenge } from "./challenge";
-import { pathMatches, type Config } from "./config";
+import { type Config } from "./config";
 import { metadataUrl } from "./discovery";
 
 const encoder = new TextEncoder();
@@ -66,27 +66,6 @@ async function checkProof(request: Request, token: string, thumbprint: unknown, 
   requireValid(htm === request.method && htu === url.href && ath === await digest(token));
   requireValid(typeof jti === "string" && jti.length > 0);
   requireValid(typeof iat === "number" && Math.abs(now - iat) <= 60);
-}
-
-export function guardsPath(pathname: string, patterns: string[]) {
-  const lowered = patterns.map(pattern => pattern.toLowerCase());
-  // Origins differ on whether they drop `;params` before or after decoding, so check both.
-  return pathMatches(pathname, patterns) ||
-    [pathname, pathname.replace(/;[^/]*/g, "")].some(spelling => reaches(spelling, lowered));
-}
-
-function reaches(pathname: string, lowered: string[]) {
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(pathname);
-  } catch {
-    return true;
-  }
-  // Some origins read `\` as `/` and drop `;params`, as Tomcat and Spring do.
-  const path = decoded.replace(/\\/g, "/").replace(/;[^/]*/g, "").replace(/\/+/g, "/")
-    .replace(/(.)\/$/, "$1").toLowerCase();
-  if (/\/\.\.?(\/|$)/.test(path)) return true;
-  return pathMatches(path, lowered) || pathMatches(path + "/", lowered);
 }
 
 export async function checkAccessToken(request: Request, config: Config, fetchJson: JsonFetcher) {

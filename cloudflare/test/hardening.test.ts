@@ -283,3 +283,12 @@ test("a percent-encoded path pattern guards every spelling of the path", () => {
   }
   assert.equal(guardsPath("/other", ["/caf%C3%A9/*", "/%zz"]), false);
 });
+
+test("token checks guard every spelling of a percent-encoded path pattern", async () => {
+  fakeCache();
+  const strict = { ...env, CHECK_ACCESS_TOKENS: "true", DESCOPE_JWKS_URL: "https://keys.example.com/jwks", API_PATHS: "/caf%C3%A9/*" };
+  for (const path of ["/caf%c3%a9/orders", "/CAF%C3%89/orders"]) {
+    const response = await worker.fetch(new Request(`https://api.example.com${path}`), strict, ctx);
+    assert.equal(response.status, 401, path);
+  }
+});
