@@ -1,3 +1,4 @@
+import type { JsonFetcher } from "@descope/poppy-edge";
 import {
   HTTP_MESSAGE_SIGNATURES_DIRECTORY,
   parseSignatureAgentCard,
@@ -21,7 +22,7 @@ export interface AgentResult {
 }
 
 /** Fetches and parses JSON. Injected so the worker can cache and tests can mock. */
-export type JsonFetcher = (url: string) => Promise<unknown>;
+export type { JsonFetcher };
 
 const NO_AGENT: AgentResult = { status: "none", reason: "no agent signals" };
 

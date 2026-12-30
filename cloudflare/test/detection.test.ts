@@ -95,7 +95,7 @@ test("path patterns match exact paths and prefixes", () => {
 });
 
 test("missing configuration is caught", () => {
-  assert.throws(() => loadConfig({ ...env, DESCOPE_ISSUER: "https://api.descope.com/YOUR_PROJECT_ID" }));
+  assert.throws(() => loadConfig({ ...env, DESCOPE_ISSUER: "https://api.descope.com/v1/apps/YOUR_PROJECT_ID" }));
 });
 
 test("agent hints carry a payload and a signature", async () => {

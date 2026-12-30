@@ -1,3 +1,4 @@
+import { guardsPath } from "../src/config";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { cachedJsonFetcher } from "../src/keyCache";
@@ -33,6 +34,52 @@ const ctx = {
   passThroughOnException: () => {},
 } as unknown as ExecutionContext;
 
+/** A cache that actually remembers, for the refresh cooldown. */
+function statefulCache() {
+  const store = new Map<string, Response>();
+  g.caches = {
+    default: {
+      match: async (req: Request) => store.get(req.url)?.clone(),
+      put: async (req: Request, res: Response) => { store.set(req.url, res); },
+    },
+  };
+  return store;
+}
+
+// A refresh exists so a key rotation doesn't refuse correctly signed tokens for an hour.
+// It is rate-limited because a token can name any kid it likes, and a made-up one would
+// otherwise buy the sender a fetch to the issuer on every single request.
+test("a refresh reaches the network once per cooldown", async () => {
+  statefulCache();
+  const pending: Promise<unknown>[] = [];
+  const counting = {
+    waitUntil: (p: Promise<unknown>) => { pending.push(p); },
+    passThroughOnException: () => {},
+  } as unknown as ExecutionContext;
+  let fetches = 0;
+  globalThis.fetch = (async () => {
+    fetches += 1;
+    return new Response(JSON.stringify({ keys: [] }), { headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+
+  const fetchJson = cachedJsonFetcher(counting);
+  const url = "https://issuer.test/jwks.json";
+
+  await fetchJson(url);
+  await Promise.all(pending);
+  assert.equal(fetches, 1, "cold cache fetches");
+
+  await fetchJson(url);
+  assert.equal(fetches, 1, "a warm cache does not");
+
+  await fetchJson(url, { refresh: true });
+  await Promise.all(pending);
+  assert.equal(fetches, 2, "a refresh sets the cached copy aside");
+
+  await fetchJson(url, { refresh: true });
+  assert.equal(fetches, 2, "and the next one waits for the cooldown");
+});
+
 /** Captures what the worker forwards to the origin. */
 function captureOrigin(): Request[] {
   const seen: Request[] = [];
@@ -54,7 +101,7 @@ test("agent headers are stripped even when configuration is invalid", async () =
   const request = new Request("https://example.com/orders", {
     headers: { "x-descope-agent": "verified", "x-descope-agent-origin": "https://chatgpt.com" },
   });
-  await worker.fetch(request as never, { ...env, DESCOPE_ISSUER: "https://api.descope.com/YOUR_PROJECT_ID" }, ctx);
+  await worker.fetch(request as never, { ...env, DESCOPE_ISSUER: "https://api.descope.com/v1/apps/YOUR_PROJECT_ID" }, ctx);
   assert.equal(seen.length, 1);
   assert.equal(seen[0].headers.get("x-descope-agent"), null);
   assert.equal(seen[0].headers.get("x-descope-agent-origin"), null);
@@ -164,4 +211,75 @@ test("token checks cover a trailing slash on an exact path and let CORS prefligh
   const preflight = new Request(url, { method: "OPTIONS", headers: { "access-control-request-method": "GET" } });
   assert.equal((await worker.fetch(preflight as never, enabled, ctx)).status, 200);
   assert.deepEqual(seen.map(req => req.method), ["OPTIONS"]);
+});
+
+test("token validation covers the spellings of a guarded path, and answers 503 when keys are unreadable", async () => {
+  fakeCache();
+  const seen = captureOrigin();
+  globalThis.fetch = (async () => new Response(null, { status: 500 })) as typeof fetch;
+  const enabled = { ...env, VALIDATE_ACCESS_TOKENS: "true" };
+  const header = Buffer.from(JSON.stringify({ alg: "RS256", kid: "k" })).toString("base64url");
+  const headers = { authorization: `Bearer ${header}.${header}.${header}` };
+  for (const path of ["/api/orders", "/%61pi/orders", "/API/orders", "//api/orders", "/api", "/public/..;/api/orders"]) {
+    const response = await worker.fetch(new Request("https://example.com" + path, { headers }) as never, enabled, ctx);
+    assert.equal(response.status, 503, path);
+  }
+  assert.equal(seen.length, 0);
+});
+
+test("a failed key refresh stays unavailable for the rest of the cooldown", async () => {
+  statefulCache();
+  const pending: Promise<unknown>[] = [];
+  const waiting = {
+    waitUntil: (p: Promise<unknown>) => { pending.push(p); },
+    passThroughOnException: () => {},
+  } as unknown as ExecutionContext;
+  let status = 200;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ keys: [] }), { status })) as typeof fetch;
+  const fetchJson = cachedJsonFetcher(waiting);
+  const url = "https://issuer.test/jwks.json";
+  await fetchJson(url);
+  await Promise.all(pending);
+  status = 500;
+  await assert.rejects(fetchJson(url, { refresh: true }));
+  await assert.rejects(fetchJson(url, { refresh: true }), /unavailable/);
+});
+
+test("with validation on, a refused token never reaches the origin", async () => {
+  fakeCache();
+  const seen = captureOrigin();
+  const enabled = { ...env, VALIDATE_ACCESS_TOKENS: "true" };
+  const request = new Request("https://example.com/api/orders", { headers: { authorization: "Bearer junk" } });
+  const response = await worker.fetch(request as never, enabled, ctx);
+  assert.equal(response.status, 401);
+  assert.equal(seen.length, 0);
+});
+
+test("client-sent identity headers are dropped, in either spelling", async () => {
+  fakeCache();
+  const seen = captureOrigin();
+  const headers = { "x-descope-agent-subject": "a", "x_descope_agent_scope": "b" };
+  await worker.fetch(new Request("https://example.com/api/orders", { headers }) as never, env, ctx);
+  assert.equal(seen[0].headers.get("x-descope-agent-subject"), null);
+  assert.equal(seen[0].headers.get("x_descope_agent_scope"), null);
+});
+
+test("a longer-lived fetch of a URL does not serve a shorter-lived one", async () => {
+  statefulCache();
+  let fetches = 0;
+  globalThis.fetch = (async () => {
+    fetches += 1;
+    return new Response("{}");
+  }) as typeof fetch;
+  const url = "https://issuer.test/jwks.json";
+  await cachedJsonFetcher(ctx)(url);
+  await cachedJsonFetcher(ctx, 300)(url);
+  assert.equal(fetches, 2);
+});
+
+test("a percent-encoded path pattern guards every spelling of the path", () => {
+  for (const path of ["/caf%c3%a9/orders", "/caf%C3%A9/orders", "/CAF%C3%89/orders"]) {
+    assert.equal(guardsPath(path, ["/caf%C3%A9/*"]), true, path);
+  }
+  assert.equal(guardsPath("/other", ["/caf%C3%A9/*", "/%zz"]), false);
 });

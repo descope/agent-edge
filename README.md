@@ -7,6 +7,7 @@ It runs at the edge, in front of your site. It recognizes agents, shows them whe
 | Folder | What it is |
 | --- | --- |
 | [`cloudflare/`](cloudflare/) | The edge integration, a Cloudflare Worker |
+| [`cloudflare/poppy-edge/`](cloudflare/poppy-edge/) | The token and DPoP check as a package for your own middleware |
 | [`front-door/`](front-door/) | An example front door, deployed in front of [Northbound](https://github.com/descope-sample-apps/northbound-sample-app) |
 
 Already running your own edge middleware? [Integrating with middleware you already

@@ -28,8 +28,10 @@ together. The worker is [`index.ts`](../cloudflare/src/index.ts), about 190 line
 the only file that assumes it is the whole request handler. Everything it calls takes a
 `Request` or a `URL` and returns a `Response`, so it drops into middleware you already have.
 
-Copy `src/` into your project (it depends on one package, `web-bot-auth`) and call the parts
-you want.
+Copy `src/` and [`poppy-edge/`](../cloudflare/poppy-edge/) (the token check, imported as
+`@descope/poppy-edge`) into your project, with the `paths` entry from
+[`tsconfig.json`](../cloudflare/tsconfig.json), and call the parts you want. The one outside
+dependency is `web-bot-auth`.
 
 Most of the set needs only `fetch`, the `Request`/`Response`/`URL` types and Web Crypto.
 Three things are Cloudflare's, and it is worth knowing which:

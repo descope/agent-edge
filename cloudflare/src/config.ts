@@ -29,6 +29,11 @@ export interface Env {
   HINT_SIGNING_SECRET?: string;
   API_PATHS?: string;
   INJECT_LOGIN_HINT?: string;
+  /**
+   * Validate the access token on API paths and refuse a bad one at the edge, instead of
+   * passing it to the origin and decorating whatever comes back. Off unless set to "true".
+   */
+  VALIDATE_ACCESS_TOKENS?: string;
   /** Local development only: forward to this origin instead of the request's host. */
   UPSTREAM_ORIGIN?: string;
   /** The cookie the front door sets once an agent is signed in. Defaults to DS. */
@@ -89,6 +94,7 @@ export interface Config {
   hintSigningSecret?: string;
   apiPaths: string[];
   injectLoginHint: boolean;
+  validateAccessTokens: boolean;
   upstreamOrigin?: string;
   agentSessionCookie: string;
 }
@@ -287,9 +293,19 @@ export function loadConfig(env: Env): Config {
     hintSigningSecret: env.HINT_SIGNING_SECRET || undefined,
     apiPaths: list(env.API_PATHS ?? "/api/*"),
     injectLoginHint: env.INJECT_LOGIN_HINT !== "false",
+    validateAccessTokens: flag("VALIDATE_ACCESS_TOKENS", env.VALIDATE_ACCESS_TOKENS),
     upstreamOrigin: env.UPSTREAM_ORIGIN ? requiredUrl("UPSTREAM_ORIGIN", env.UPSTREAM_ORIGIN) : undefined,
     agentSessionCookie: env.AGENT_SESSION_COOKIE || "DS",
   };
+}
+
+/** True for "true" in any case, or the boolean an unquoted TOML value becomes. Logs what it cannot read. */
+function flag(name: string, value: unknown) {
+  const read = String(value ?? "").trim().toLowerCase();
+  if (!["", "true", "false"].includes(read)) {
+    console.error(JSON.stringify({ event: "config_error", error: `${name} is neither true nor false, so it is off` }));
+  }
+  return read === "true";
 }
 
 /** Matches "/login" exactly, or "/account/*" as a prefix. */
@@ -297,4 +313,35 @@ export function pathMatches(path: string, patterns: string[]): boolean {
   return patterns.some((pattern) =>
     pattern.endsWith("*") ? path.startsWith(pattern.slice(0, -1)) : path === pattern,
   );
+}
+
+/** `pathMatches` for a path that needs a check: also matches the spellings an origin may accept. */
+export function guardsPath(pathname: string, patterns: string[]) {
+  const lowered = patterns.flatMap(pattern => [pattern.toLowerCase(), decoded(pattern).toLowerCase()]);
+  // Origins differ on whether they drop `;params` before or after decoding, so check both.
+  return pathMatches(pathname, patterns) ||
+    [pathname, pathname.replace(/;[^/]*/g, "")].some(spelling => reaches(spelling, lowered));
+}
+
+/** A pattern may be written percent-encoded; one that does not decode is compared as written. */
+function decoded(pattern: string) {
+  try {
+    return decodeURIComponent(pattern);
+  } catch {
+    return pattern;
+  }
+}
+
+function reaches(pathname: string, lowered: string[]) {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    return true;
+  }
+  // Some origins read `\` as `/` and drop `;params`, as Tomcat and Spring do.
+  const path = decoded.replace(/\\/g, "/").replace(/;[^/]*/g, "").replace(/\/+/g, "/")
+    .replace(/(.)\/$/, "$1").toLowerCase();
+  if (/\/\.\.?(\/|$)/.test(path)) return true;
+  return pathMatches(path, lowered) || pathMatches(path + "/", lowered);
 }
