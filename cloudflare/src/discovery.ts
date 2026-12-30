@@ -195,6 +195,12 @@ export function poppyDocument(config: Config, url: URL, version: string = POPPY_
     ...(config.apis.length
       ? { apis: config.apis.map((api) => ({ ...api, url: new URL(api.url, url.origin).toString() })) }
       : {}),
+    // Task coverage (section 9): where an agent reads, before it starts, the skills the site
+    // publishes and the tasks it doesn't offer. Resolved against the asked-for origin, as the
+    // APIs are, and left out when the site serves none.
+    ...(config.tasksEndpoint
+      ? { tasks: { endpoint: new URL(config.tasksEndpoint, url.origin).toString() } }
+      : {}),
   };
   return Response.json(body, { headers: NO_STORE });
 }
