@@ -1,5 +1,7 @@
 export interface Env {
   MODE?: string;
+  CHECK_ACCESS_TOKENS?: string;
+  DESCOPE_JWKS_URL?: string;
   SITE_NAME?: string;
   DESCOPE_ISSUER: string;
   /** The agent front door. Optional. */
@@ -70,6 +72,8 @@ export interface PoppyApi {
 
 export interface Config {
   mode: Mode;
+  checkAccessTokens: boolean;
+  jwksUrl?: string;
   siteName: string;
   issuer: string;
   frontDoorUrl?: string;
@@ -258,8 +262,17 @@ function requiredUrl(name: keyof Env, value: string | undefined): string {
   return url;
 }
 
+function checkedJwksUrl(env: Env): string | undefined {
+  if (!flag("CHECK_ACCESS_TOKENS", env.CHECK_ACCESS_TOKENS)) return env.DESCOPE_JWKS_URL;
+  const url = requiredUrl("DESCOPE_JWKS_URL", env.DESCOPE_JWKS_URL);
+  if (!url.startsWith("https:")) throw new Error("Invalid configuration: DESCOPE_JWKS_URL must be an https URL");
+  return url;
+}
+
 export function loadConfig(env: Env): Config {
   return {
+    checkAccessTokens: flag("CHECK_ACCESS_TOKENS", env.CHECK_ACCESS_TOKENS),
+    jwksUrl: checkedJwksUrl(env),
     mode: env.MODE === "route" ? "route" : "monitor",
     siteName: env.SITE_NAME ?? "This site",
     issuer: requiredUrl("DESCOPE_ISSUER", env.DESCOPE_ISSUER),
@@ -287,7 +300,7 @@ export function loadConfig(env: Env): Config {
 }
 
 /** True for "true" in any case, or the boolean an unquoted TOML value becomes. Logs what it cannot read. */
-function flag(name: string, value: unknown) {
+export function flag(name: string, value: unknown) {
   const read = String(value ?? "").trim().toLowerCase();
   if (!["", "true", "false"].includes(read)) {
     console.error(JSON.stringify({ event: "config_error", error: `${name} is neither true nor false, so it is off` }));

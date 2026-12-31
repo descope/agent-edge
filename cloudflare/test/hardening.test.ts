@@ -155,6 +155,64 @@ test("key directory redirects are not followed", async () => {
   assert.equal(init?.redirect, "manual");
 });
 
+test("token checks guard configured paths before forwarding and default to off", async () => {
+  const seen = captureOrigin();
+  const request = (path: string) => new Request("https://example.com" + path);
+  const enabled = { ...env, CHECK_ACCESS_TOKENS: "true", DESCOPE_JWKS_URL: "https://api.descope.com/keys" };
+  const denied = await worker.fetch(request("/api/orders") as never, enabled, ctx);
+  assert.equal(denied.status, 401);
+  const challenge = denied.headers.get("www-authenticate")!;
+  assert.match(challenge, /Bearer resource_metadata="https:\/\/example.com\/.well-known\/oauth-protected-resource\/api"/);
+  assert.match(challenge, /DPoP resource_metadata=/);
+  assert.doesNotMatch(challenge, /error=/);
+  assert.equal(seen.length, 0);
+  await worker.fetch(request("/api/orders") as never, env, ctx);
+  await worker.fetch(request("/about") as never, enabled, ctx);
+  assert.deepEqual(seen.map(req => new URL(req.url).pathname), ["/api/orders", "/about"]);
+});
+
+test("token checks cover encoded, cased and bare spellings of a guarded path", async () => {
+  const seen = captureOrigin();
+  const enabled = { ...env, CHECK_ACCESS_TOKENS: "true", DESCOPE_JWKS_URL: "https://api.descope.com/keys" };
+  for (const path of ["/%61pi/orders", "/API/orders", "//api/orders", "/api", "/api%2Forders", "/%E0%A4%A",
+    "/api;v=1/orders", "/public/..;/api/orders", "/public%2F..%2Fapi/orders", "/api%5Corders", "/;a%2Fb/api/orders", "/;a%5Cb/api/orders"]) {
+    const response = await worker.fetch(new Request("https://example.com" + path) as never, enabled, ctx);
+    assert.equal(response.status, 401, path);
+  }
+  assert.equal(seen.length, 0);
+  const apiary = await worker.fetch(new Request("https://example.com/apiary") as never, enabled, ctx);
+  assert.equal(apiary.status, 200);
+});
+
+test("token checks fail closed when the key directory is unreachable or unconfigured", async () => {
+  fakeCache();
+  const seen = captureOrigin();
+  const enabled = { ...env, CHECK_ACCESS_TOKENS: "true" };
+  const missing = await worker.fetch(new Request("https://example.com/api/orders") as never, enabled, ctx);
+  assert.equal(missing.status, 503);
+  const http = { ...enabled, DESCOPE_JWKS_URL: "http://api.descope.com/keys" };
+  assert.equal((await worker.fetch(new Request("https://example.com/about") as never, http, ctx)).status, 503);
+  const down = { ...enabled, DESCOPE_JWKS_URL: "https://api.descope.com/keys" };
+  globalThis.fetch = (async () => new Response(null, { status: 500 })) as typeof fetch;
+  const header = Buffer.from(JSON.stringify({ alg: "RS256", kid: "k" })).toString("base64url");
+  const token = `${header}.${header}.${header}`;
+  const request = new Request("https://example.com/api/orders", { headers: { authorization: "Bearer " + token } });
+  assert.equal((await worker.fetch(request as never, down, ctx)).status, 503);
+  assert.equal(seen.length, 0);
+});
+
+test("token checks cover a trailing slash on an exact path and let CORS preflight through", async () => {
+  const seen = captureOrigin();
+  const enabled = { ...env, API_PATHS: "/api/orders", CHECK_ACCESS_TOKENS: "true", DESCOPE_JWKS_URL: "https://api.descope.com/keys" };
+  const url = "https://example.com/api/orders";
+  assert.equal((await worker.fetch(new Request(url + "/") as never, enabled, ctx)).status, 401);
+  const bare = new Request(url, { method: "OPTIONS" });
+  assert.equal((await worker.fetch(bare as never, enabled, ctx)).status, 401);
+  const preflight = new Request(url, { method: "OPTIONS", headers: { "access-control-request-method": "GET" } });
+  assert.equal((await worker.fetch(preflight as never, enabled, ctx)).status, 200);
+  assert.deepEqual(seen.map(req => req.method), ["OPTIONS"]);
+});
+
 test("token validation covers the spellings of a guarded path, and answers 503 when keys are unreadable", async () => {
   fakeCache();
   const seen = captureOrigin();
@@ -224,4 +282,20 @@ test("a percent-encoded path pattern guards every spelling of the path", () => {
     assert.equal(guardsPath(path, ["/caf%C3%A9/*"]), true, path);
   }
   assert.equal(guardsPath("/other", ["/caf%C3%A9/*", "/%zz"]), false);
+});
+
+test("token checks guard every spelling of a percent-encoded path pattern", async () => {
+  fakeCache();
+  const strict = { ...env, CHECK_ACCESS_TOKENS: "true", DESCOPE_JWKS_URL: "https://keys.example.com/jwks", API_PATHS: "/caf%C3%A9/*" };
+  for (const path of ["/caf%c3%a9/orders", "/CAF%C3%89/orders"]) {
+    const response = await worker.fetch(new Request(`https://api.example.com${path}`), strict, ctx);
+    assert.equal(response.status, 401, path);
+  }
+});
+
+test("CHECK_ACCESS_TOKENS as a boolean or upper case turns the check on", () => {
+  for (const value of [true, "TRUE"]) {
+    const config = loadConfig({ ...env, DESCOPE_JWKS_URL: "https://keys.example.com/jwks", CHECK_ACCESS_TOKENS: value as string });
+    assert.equal(config.checkAccessTokens, true, String(value));
+  }
 });
