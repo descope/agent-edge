@@ -1,8 +1,14 @@
 # @descope/poppy-edge
 
-The company side of [Poppy](https://personalagentprotocol.org/docs/1.0/spec), for your own middleware. It uses
-only `Request`, `Response`, `fetch` and `crypto.subtle`. Tested on Node; the Cloudflare Worker in [descope/agent-edge](https://github.com/descope/agent-edge) uses the
-same source. Fastly Compute is untested, and so is the default key cache on Workers (the Worker here passes its own).
+The company side of [Poppy](https://personalagentprotocol.org/docs/1.0/spec), for your own middleware.
+
+## Requirements
+
+It uses only `Request`, `Response`, `fetch` and `crypto.subtle`. Tested on Node; the Cloudflare Worker in
+[descope/agent-edge](https://github.com/descope/agent-edge) uses the same source. Fastly Compute is untested, and so
+is the default key cache on Workers (the Worker here passes its own).
+
+## Installing the SDK
 
 ```sh
 npm install @descope/poppy-edge
