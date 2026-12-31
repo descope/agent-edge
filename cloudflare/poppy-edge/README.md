@@ -60,12 +60,14 @@ export default {
 };
 ```
 
+Your origin must still validate the token: the Worker is a filter, not a substitute.
+
 Your site still serves the protected resource metadata at `resourceMetadataUrl`, and still checks
 what this user may do.
 
 ## What is accepted
 
-Only OAuth access tokens are accepted: ID tokens, refresh tokens, session tokens and access key tokens are refused.
+Only tokens marked `token_type: access_token` are accepted, so ID tokens and refresh tokens are refused.
 
 - `request.url` must be the public URL the agent called, or a DPoP proof will not match it. Check this if a proxy
   terminates TLS in front of you.

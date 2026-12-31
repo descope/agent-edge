@@ -16,6 +16,9 @@ jobs:
       contents: read
       id-token: write # Required for trusted publishing with provenance
     runs-on: ubuntu-latest
+    # Two quick merges must not finish out of order and move `next` backwards.
+    concurrency:
+      group: publish-next
     defaults:
       run:
         working-directory: cloudflare/poppy-edge
@@ -45,8 +48,7 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
-      # `npm rebuild` will run all those post-install scripts for us.
-      - run: npm rebuild && npm run prepare --if-present
+      - run: npm test
 
       - name: Publish to NPM Package Registry
         run: npm publish --access=public --tag next --provenance
@@ -54,9 +56,7 @@ jobs:
   # Run release-please to create releases and manage changelog
   release-please:
     name: 📦 Release Please
-    permissions:
-      contents: write
-      pull-requests: write
+    permissions: {} # the app token below does the writing
     runs-on: ubuntu-latest
     outputs:
       release_created: ${{ steps.release.outputs['cloudflare/poppy-edge--release_created'] }}
@@ -93,19 +93,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The released commit, not whatever main is by now.
+          ref: ${{ needs.release-please.outputs.tag_name }}
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           registry-url: 'https://registry.npmjs.org/'
 
-      # Skip post-install scripts here, as a malicious
-      # script could steal NODE_AUTH_TOKEN.
+      # No install scripts: this job can mint a publish token.
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
-      # `npm rebuild` will run all those post-install scripts for us.
-      - run: npm rebuild && npm run prepare --if-present
+      - run: npm test
 
       - name: Publish to NPM Package Registry
         run: npm publish --access=public --provenance
