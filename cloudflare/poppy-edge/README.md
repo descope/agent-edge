@@ -57,7 +57,7 @@ const options = {
 export default {
   async fetch(request: Request): Promise<Response> {
     // A CORS preflight carries no token.
-    if (request.method === "OPTIONS") return fetch(request);
+    if (request.method === "OPTIONS" && !request.headers.has("authorization")) return fetch(request);
     const result = await verifyAccessToken(request, options);
     if (result.status === "refused") return result.response;
     if (result.status === "signed-out") return tokenChallenge(options);
