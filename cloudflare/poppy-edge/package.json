@@ -1,9 +1,15 @@
 {
   "name": "@descope/poppy-edge",
   "version": "0.1.0",
-  "private": true,
   "description": "Company side of the Personal Agent Protocol (Poppy), on Web Standards: access token and DPoP checks.",
   "license": "MIT",
+  "author": "Descope",
+  "repository": {
+    "type": "git",
+    "url": "git://github.com/descope/agent-edge.git",
+    "directory": "cloudflare/poppy-edge"
+  },
+  "keywords": ["descope", "authentication", "poppy", "personal-agent-protocol"],
   "type": "module",
   "exports": {
     ".": {
