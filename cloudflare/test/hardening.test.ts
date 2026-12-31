@@ -292,3 +292,10 @@ test("token checks guard every spelling of a percent-encoded path pattern", asyn
     assert.equal(response.status, 401, path);
   }
 });
+
+test("CHECK_ACCESS_TOKENS as a boolean or upper case turns the check on", () => {
+  for (const value of [true, "TRUE"]) {
+    const config = loadConfig({ ...env, DESCOPE_JWKS_URL: "https://keys.example.com/jwks", CHECK_ACCESS_TOKENS: value as string });
+    assert.equal(config.checkAccessTokens, true, String(value));
+  }
+});

@@ -17,7 +17,7 @@ const { crv, kty, x, y } = publicKey;
 const hash = (s: string) => createHash("sha256").update(s).digest("base64url");
 const jkt = hash(JSON.stringify({ crv, kty, x, y }));
 const now = Math.floor(Date.now() / 1000);
-const claims = { iss: config.issuer, aud: [config.resourceUrl], exp: now + 300 };
+const claims = { iss: config.issuer, aud: [config.resourceUrl], exp: now + 300, token_type: "access_token" };
 const issuerHeader = { alg: "RS256", kid: "project" };
 const proofHeader = { typ: "dpop+jwt", alg: "ES256", jwk: publicKey };
 
@@ -37,7 +37,7 @@ function check(authorization: string, proof?: string) {
 
 test("Bearer verifies the issuer key, issuer, resource, and expiry", async () => {
   assert.equal(await check("Bearer " + jwt(issuerHeader, claims)), null);
-  for (const change of [{ iss: target }, { aud: target }, { exp: now }, { exp: undefined }, { nbf: now + 60 }]) {
+  for (const change of [{ iss: target }, { aud: target }, { exp: now }, { exp: undefined }, { nbf: now + 60 }, { token_type: "refresh_token" }, { token_type: undefined }]) {
     assert.equal((await check("Bearer " + jwt(issuerHeader, { ...claims, ...change })))?.status, 401);
   }
   assert.equal((await check("Bearer " + jwt({ ...issuerHeader, kid: "other" }, claims)))?.status, 401);

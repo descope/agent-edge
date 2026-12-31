@@ -263,7 +263,7 @@ function requiredUrl(name: keyof Env, value: string | undefined): string {
 }
 
 function checkedJwksUrl(env: Env): string | undefined {
-  if (env.CHECK_ACCESS_TOKENS !== "true") return env.DESCOPE_JWKS_URL;
+  if (!flag("CHECK_ACCESS_TOKENS", env.CHECK_ACCESS_TOKENS)) return env.DESCOPE_JWKS_URL;
   const url = requiredUrl("DESCOPE_JWKS_URL", env.DESCOPE_JWKS_URL);
   if (!url.startsWith("https:")) throw new Error("Invalid configuration: DESCOPE_JWKS_URL must be an https URL");
   return url;
@@ -271,7 +271,7 @@ function checkedJwksUrl(env: Env): string | undefined {
 
 export function loadConfig(env: Env): Config {
   return {
-    checkAccessTokens: env.CHECK_ACCESS_TOKENS === "true",
+    checkAccessTokens: flag("CHECK_ACCESS_TOKENS", env.CHECK_ACCESS_TOKENS),
     jwksUrl: checkedJwksUrl(env),
     mode: env.MODE === "route" ? "route" : "monitor",
     siteName: env.SITE_NAME ?? "This site",
@@ -300,7 +300,7 @@ export function loadConfig(env: Env): Config {
 }
 
 /** True for "true" in any case, or the boolean an unquoted TOML value becomes. Logs what it cannot read. */
-function flag(name: string, value: unknown) {
+export function flag(name: string, value: unknown) {
   const read = String(value ?? "").trim().toLowerCase();
   if (!["", "true", "false"].includes(read)) {
     console.error(JSON.stringify({ event: "config_error", error: `${name} is neither true nor false, so it is off` }));

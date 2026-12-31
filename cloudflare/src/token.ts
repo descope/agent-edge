@@ -97,7 +97,9 @@ export async function checkAccessToken(request: Request, config: Config, fetchJs
     requireValid(iss === config.issuer && typeof exp === "number" && Number.isFinite(exp) && exp > now);
     requireValid(nbf === undefined || (typeof nbf === "number" && nbf <= now));
     requireValid(aud === config.resourceUrl || (Array.isArray(aud) && aud.includes(config.resourceUrl)));
-    if (cnf !== undefined || scheme === "DPoP" || token_type === "DPoP") {
+    // Descope signs ID and refresh tokens with the same keys, and either can name this audience.
+    requireValid(token_type === "access_token");
+    if (cnf !== undefined || scheme === "DPoP") {
       if (scheme !== "DPoP") return tokenChallenge("DPoP", metadata, "invalid_token");
       const { jkt } = object(cnf);
       requireValid(typeof jkt === "string");
