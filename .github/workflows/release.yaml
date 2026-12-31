@@ -1,0 +1,111 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  # Always publish to next tag on push to main
+  publish-next:
+    name: 📢 Publish Next
+    permissions:
+      contents: read
+      id-token: write # Required for trusted publishing with provenance
+    runs-on: ubuntu-latest
+    # Two quick merges must not finish out of order and move `next` backwards.
+    concurrency:
+      group: publish-next
+    defaults:
+      run:
+        working-directory: cloudflare/poppy-edge
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          registry-url: https://registry.npmjs.org/
+
+      - name: Get Short SHA
+        run: echo "SHORT_SHA=${GITHUB_SHA::8}" >> "$GITHUB_ENV"
+
+      - name: Get Next Version
+        run: |
+          current_date=$(date +'%Y%m%d')
+          echo "NEW_VERSION=0.0.0-next-${SHORT_SHA}-${current_date}" >> "$GITHUB_ENV"
+
+      - name: Use Next Version
+        run: |
+          npm version "${NEW_VERSION}" --no-git-tag-version
+          cat package.json
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - run: npm test
+
+      - name: Publish to NPM Package Registry
+        run: npm publish --access=public --tag next --provenance
+
+  # Run release-please to create releases and manage changelog
+  release-please:
+    name: 📦 Release Please
+    permissions: {} # the app token below does the writing
+    runs-on: ubuntu-latest
+    outputs:
+      release_created: ${{ steps.release.outputs['cloudflare/poppy-edge--release_created'] }}
+      tag_name: ${{ steps.release.outputs['cloudflare/poppy-edge--tag_name'] }}
+    steps:
+      - name: Generate GitHub App Token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PEM }}
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+
+      - uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
+        id: release
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+
+  # Publish stable version (only when release is created)
+  publish-release:
+    name: 📦 Publish Release
+    permissions:
+      contents: read
+      id-token: write # Required for trusted publishing with provenance
+    runs-on: ubuntu-latest
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created }}
+    defaults:
+      run:
+        working-directory: cloudflare/poppy-edge
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The released commit, not whatever main is by now.
+          ref: ${{ needs.release-please.outputs.tag_name }}
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          registry-url: 'https://registry.npmjs.org/'
+
+      # No install scripts: this job can mint a publish token.
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - run: npm test
+
+      - name: Publish to NPM Package Registry
+        run: npm publish --access=public --provenance
